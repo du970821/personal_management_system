@@ -1,15 +1,67 @@
 #!/usr/bin/env bash
 # 回滚到上一提交并重建容器
+# 注意：本脚本只回退代码并重建容器，不会回滚数据库迁移/数据。
+# 涉及不兼容迁移的发布回滚前必须先备份；回滚后如 schema 不兼容，请恢复匹配的数据库备份。
 set -euo pipefail
+
 APP_DIR="${APP_DIR:-/opt/personal_management_system}"
 REPO_DIR="$APP_DIR/repo"
 COMPOSE_FILE="$REPO_DIR/deploy/docker-compose.yml"
 ENV_FILE="$REPO_DIR/deploy/.env"
 
+env_get() {
+  local file="$1" key="$2" fallback="$3" value=""
+  if [ -f "$file" ]; then
+    value="$(grep -E "^${key}=" "$file" | tail -n 1 | cut -d= -f2- || true)"
+    value="${value%$'\r'}"; value="${value#\"}"; value="${value%\"}"; value="${value#\'}"; value="${value%\'}"
+  fi
+  if [ -z "$value" ]; then value="$fallback"; fi
+  printf '%s' "$value"
+}
+
+PUBLIC_HOST_VAL="$(env_get "$ENV_FILE" PUBLIC_HOST "")"
+PUBLIC_PORT_VAL="$(env_get "$ENV_FILE" PUBLIC_PORT 18080)"
+PUBLIC_URL_VAL="$(env_get "$ENV_FILE" PUBLIC_URL "https://${PUBLIC_HOST_VAL}:${PUBLIC_PORT_VAL}")"
+
+if [ ! -d "$REPO_DIR/.git" ]; then
+  echo "[rollback] 未找到仓库目录 $REPO_DIR" >&2
+  exit 2
+fi
+if ! git -C "$REPO_DIR" rev-parse HEAD~1 >/dev/null 2>&1; then
+  echo "[rollback] 没有上一提交可回滚" >&2
+  exit 2
+fi
+
 PREV="$(git -C "$REPO_DIR" rev-parse HEAD~1)"
+echo "[rollback] 警告：仅回退代码并重建容器，数据库迁移与数据不会自动回滚；必要时请恢复匹配的数据库备份。"
 echo "[rollback] 代码回滚到 $PREV"
 git -C "$REPO_DIR" reset --hard "$PREV"
+export GIT_COMMIT="$(git -C "$REPO_DIR" rev-parse --short HEAD)"
 cd "$REPO_DIR/deploy"
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --build
+
+wait_healthy() {
+  local service="$1" timeout="${2:-180}" waited=0 cid status
+  while [ "$waited" -lt "$timeout" ]; do
+    cid="$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps -q "$service" 2>/dev/null || true)"
+    if [ -n "$cid" ]; then
+      status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$cid" 2>/dev/null || echo unknown)"
+      if [ "$status" = "healthy" ]; then
+        echo "[rollback] 服务 $service 健康"
+        return 0
+      fi
+    fi
+    sleep 5
+    waited=$((waited + 5))
+  done
+  echo "[rollback] 等待服务 $service 健康超时（${timeout}s）" >&2
+  return 1
+}
+
+wait_healthy db 120
+wait_healthy backend 240
+wait_healthy nginx 120
+commit="$(git -C "$REPO_DIR" rev-parse --short HEAD)"
+printf '%s\n' "$commit" > "$APP_DIR/.current_commit"
 docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
-echo "[rollback] 完成，当前提交 $(git -C "$REPO_DIR" rev-parse --short HEAD)"
+echo "[rollback] 完成，当前提交 $commit 访问地址：${PUBLIC_URL_VAL}"

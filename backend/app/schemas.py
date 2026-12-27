@@ -25,6 +25,33 @@ MONEY_MAX = Decimal("9999999999.99")
 CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$")
+PASSWORD_MIN_LENGTH = 12
+PASSWORD_MAX_LENGTH = 512
+PASSWORD_PLACEHOLDER = "change-me"
+
+
+def normalize_email(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("邮箱格式不合法")
+    normalized = value.strip().lower()
+    if len(normalized) > 320 or not EMAIL_RE.match(normalized):
+        raise ValueError("邮箱格式不合法")
+    return normalized
+
+
+def validate_password_policy(value: Any) -> str:
+    """Validate the shared password policy without echoing submitted values."""
+    if not isinstance(value, str):
+        raise ValueError("密码格式不合法")
+    if len(value) < PASSWORD_MIN_LENGTH:
+        raise ValueError(f"密码长度至少 {PASSWORD_MIN_LENGTH} 位")
+    if len(value) > PASSWORD_MAX_LENGTH:
+        raise ValueError(f"密码长度不能超过 {PASSWORD_MAX_LENGTH} 位")
+    if not value.strip():
+        raise ValueError("密码不能全为空白字符")
+    if PASSWORD_PLACEHOLDER in value.lower():
+        raise ValueError("密码不能包含占位符 change-me")
+    return value
 
 
 def ensure_money(value: Any) -> Decimal | None:
@@ -146,10 +173,41 @@ class LoginRequest(StrictModel):
     @field_validator("email")
     @classmethod
     def validate_email(cls, v: str) -> str:
-        value = v.strip().lower()
-        if len(value) > 320 or not EMAIL_RE.match(value):
-            raise ValueError("邮箱格式不合法")
-        return value
+        return normalize_email(v)
+
+
+class RegisterRequest(StrictModel):
+    email: str
+    password: str
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        return normalize_email(v)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, v: str) -> str:
+        return validate_password_policy(v)
+
+
+class ChangePasswordRequest(StrictModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("current_password")
+    @classmethod
+    def validate_current_password(cls, v: str) -> str:
+        if not isinstance(v, str) or len(v) < 1:
+            raise ValueError("当前密码不能为空")
+        if len(v) > PASSWORD_MAX_LENGTH:
+            raise ValueError(f"当前密码长度不能超过 {PASSWORD_MAX_LENGTH} 位")
+        return v
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, v: str) -> str:
+        return validate_password_policy(v)
 
 
 class TotpVerifyRequest(StrictModel):
@@ -158,7 +216,7 @@ class TotpVerifyRequest(StrictModel):
 
 class StepUpRequest(StrictModel):
     password: str = Field(min_length=1, max_length=512)
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str | None = Field(default=None, pattern=r"^\d{6}$")
 
 
 class BrandCreate(StrictModel):

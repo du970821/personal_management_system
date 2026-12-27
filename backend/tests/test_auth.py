@@ -116,9 +116,9 @@ def test_login_rate_limit(client):
     assert int(r.headers.get("Retry-After", "0")) > 0
 
 
-def test_register_disabled_and_docs_disabled(client):
+def test_register_enabled_and_docs_disabled(client):
     r = client.post("/api/v1/auth/register", json={"email": "x@example.invalid", "password": "x" * 20})
-    assert r.status_code in (401, 404, 405)
+    assert r.status_code == 201
     assert client.get("/docs").status_code == 404
     assert client.get("/openapi.json").status_code == 404
 

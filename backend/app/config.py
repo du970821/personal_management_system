@@ -73,6 +73,11 @@ class Settings(BaseSettings):
     auth_fail_window_minutes: int = 15
     auth_max_failures_per_account: int = 5
     auth_max_failures_per_ip: int = 20
+    register_window_minutes: int = 15
+    register_max_attempts_per_email: int = 5
+    register_max_attempts_per_ip: int = 20
+    change_password_window_minutes: int = 15
+    change_password_max_failures: int = 5
     totp_issuer: str = "PMS"
 
     reminder_scan_interval_seconds: int = 60

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { api, downloadFile, errorMessage } from '@/api/http'
+import { ApiError, api, downloadFile, errorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
 import type { Settings, Tag } from '@/api/types'
@@ -26,6 +26,101 @@ const form = reactive({
 })
 const exportVisible = ref(false)
 const includeVaultMetadata = ref(false)
+
+const passwordForm = reactive({ current: '', next: '', confirm: '' })
+const passwordFieldErrors = reactive({ current: '', next: '', confirm: '' })
+const changePasswordError = ref('')
+const changePasswordSuccess = ref('')
+const passwordSaving = ref(false)
+const passwordRetrySeconds = ref(0)
+let passwordTimer: number | null = null
+
+function startPasswordCountdown(seconds: number) {
+  passwordRetrySeconds.value = Math.max(1, Math.ceil(seconds))
+  if (passwordTimer) window.clearInterval(passwordTimer)
+  passwordTimer = window.setInterval(() => {
+    passwordRetrySeconds.value -= 1
+    if (passwordRetrySeconds.value <= 0 && passwordTimer) {
+      window.clearInterval(passwordTimer)
+      passwordTimer = null
+    }
+  }, 1000)
+}
+
+function validateNewPassword(value: string): string {
+  if (!value) return '请输入新密码'
+  if (value.length < 12) return '密码长度至少 12 位'
+  if (value.length > 512) return '密码长度不能超过 512 位'
+  if (!value.trim()) return '密码不能全为空白字符'
+  if (value.toLowerCase().includes('change-me')) return '密码不能包含占位符 change-me'
+  return ''
+}
+
+function validatePasswordForm(): boolean {
+  passwordFieldErrors.current = ''
+  passwordFieldErrors.next = ''
+  passwordFieldErrors.confirm = ''
+  if (!passwordForm.current) passwordFieldErrors.current = '请输入当前密码'
+  const newError = validateNewPassword(passwordForm.next)
+  if (newError) passwordFieldErrors.next = newError
+  else if (passwordForm.next === passwordForm.current) {
+    passwordFieldErrors.next = '新密码不能与当前密码相同'
+  }
+  if (!passwordForm.confirm) passwordFieldErrors.confirm = '请再次输入新密码'
+  else if (passwordForm.confirm !== passwordForm.next) {
+    passwordFieldErrors.confirm = '两次输入的新密码不一致'
+  }
+  return !passwordFieldErrors.current && !passwordFieldErrors.next && !passwordFieldErrors.confirm
+}
+
+function applyPasswordDetails(details: unknown) {
+  if (!Array.isArray(details)) return
+  for (const raw of details) {
+    const detail = raw as { field?: string; message?: string }
+    const field = String(detail.field || '')
+    const message = String(detail.message || '字段不合法')
+    if (field === 'current_password') passwordFieldErrors.current = message
+    else if (field === 'new_password') passwordFieldErrors.next = message
+  }
+}
+
+async function changePassword() {
+  changePasswordError.value = ''
+  changePasswordSuccess.value = ''
+  if (!validatePasswordForm()) {
+    changePasswordError.value = passwordFieldErrors.current || passwordFieldErrors.next || passwordFieldErrors.confirm
+    return
+  }
+  passwordSaving.value = true
+  try {
+    await auth.changePassword(passwordForm.current, passwordForm.next)
+    passwordForm.current = ''
+    passwordForm.next = ''
+    passwordForm.confirm = ''
+    changePasswordSuccess.value = '密码已修改'
+    ElMessage.success('密码已修改')
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.status === 400 && err.code === 'INVALID_CURRENT_PASSWORD') {
+        changePasswordError.value = '当前密码不正确'
+        passwordFieldErrors.current = '当前密码不正确'
+      } else if (err.status === 400 && err.code === 'PASSWORD_UNCHANGED') {
+        changePasswordError.value = '新密码不能与当前密码相同'
+        passwordFieldErrors.next = '新密码不能与当前密码相同'
+      } else if (err.status === 422) {
+        applyPasswordDetails(err.details)
+        changePasswordError.value = errorMessage(err)
+      } else {
+        changePasswordError.value = errorMessage(err)
+        if (err.status === 429 && err.retryAfter) startPasswordCountdown(err.retryAfter)
+      }
+    } else {
+      changePasswordError.value = errorMessage(err)
+    }
+  } finally {
+    passwordSaving.value = false
+  }
+}
 
 const tags = ref<Tag[]>([])
 const tagDialogVisible = ref(false)
@@ -166,6 +261,9 @@ async function logout() {
 }
 
 onMounted(load)
+onBeforeUnmount(() => {
+  if (passwordTimer) window.clearInterval(passwordTimer)
+})
 </script>
 
 <template>
@@ -225,6 +323,75 @@ onMounted(load)
       </el-card>
 
       <el-card class="mb">
+        <template #header><strong>修改密码</strong></template>
+        <el-form label-position="top" @submit.prevent="changePassword">
+          <div class="grid-row">
+            <el-form-item label="当前密码" :error="passwordFieldErrors.current">
+              <el-input
+                v-model="passwordForm.current"
+                type="password"
+                show-password
+                autocomplete="current-password"
+                data-testid="change-password-current"
+                @keyup.enter="changePassword"
+              />
+              <div v-if="passwordFieldErrors.current" class="field-error">{{ passwordFieldErrors.current }}</div>
+            </el-form-item>
+            <el-form-item label="新密码" :error="passwordFieldErrors.next">
+              <el-input
+                v-model="passwordForm.next"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                placeholder="至少 12 位"
+                data-testid="change-password-new"
+                @keyup.enter="changePassword"
+              />
+              <div v-if="passwordFieldErrors.next" class="field-error">{{ passwordFieldErrors.next }}</div>
+              <p class="hint">至少 12 位，至多 512 位，不能使用 change-me 占位符。</p>
+            </el-form-item>
+            <el-form-item label="确认新密码" :error="passwordFieldErrors.confirm">
+              <el-input
+                v-model="passwordForm.confirm"
+                type="password"
+                show-password
+                autocomplete="new-password"
+                data-testid="change-password-confirm"
+                @keyup.enter="changePassword"
+              />
+              <div v-if="passwordFieldErrors.confirm" class="field-error">{{ passwordFieldErrors.confirm }}</div>
+            </el-form-item>
+          </div>
+          <el-alert
+            v-if="changePasswordError"
+            type="error"
+            :closable="false"
+            :title="changePasswordError"
+            class="mb"
+            data-testid="change-password-error"
+          />
+          <el-alert
+            v-if="changePasswordSuccess"
+            type="success"
+            :closable="false"
+            :title="changePasswordSuccess"
+            class="mb"
+            data-testid="change-password-success"
+          />
+          <el-button
+            type="primary"
+            :loading="passwordSaving"
+            :disabled="passwordRetrySeconds > 0"
+            data-testid="change-password-submit"
+            @click="changePassword"
+          >
+            {{ passwordRetrySeconds > 0 ? `请等待 ${passwordRetrySeconds} 秒` : '修改密码' }}
+          </el-button>
+          <p class="hint">修改成功后，除当前会话外的其它会话将立即失效；当前页面保持登录。</p>
+        </el-form>
+      </el-card>
+
+      <el-card class="mb">
         <template #header><strong>数据导出</strong></template>
         <p class="hint">导出 JSON 不包含密钥本体、密文、密码哈希、TOTP、会话、登录尝试或审计详情；恢复请使用数据库备份，不使用该 JSON。</p>
         <el-button type="primary" @click="exportVisible = true">导出数据</el-button>
@@ -235,7 +402,7 @@ onMounted(load)
         <p><strong>主密钥版本：</strong>{{ settings.vault.key_version }}（可用版本：{{ settings.vault.available_versions.join(', ') }}）</p>
         <p><strong>保险库条目数：</strong>{{ settings.vault.item_count }}</p>
         <p><strong>应用版本：</strong>{{ settings.app.version }} · <strong>访问地址：</strong>{{ settings.app.public_url }}</p>
-        <p class="hint">丢失动态码或密码只能由运维在服务器执行脚本重置；主密钥必须离线备份，丢失后保险库与 TOTP 种子无法恢复。</p>
+        <p class="hint">密码可在本页“修改密码”中自助修改；动态码（TOTP）丢失仍需运维在服务器执行脚本重置，不提供在线重置。主密钥必须离线备份，丢失后保险库与 TOTP 种子无法恢复。</p>
         <el-button @click="logout">退出登录</el-button>
       </el-card>
 
@@ -286,4 +453,5 @@ onMounted(load)
 .channel-row > div { min-width: 180px; display: flex; gap: 8px; align-items: center; }
 .card-header-row { display: flex; justify-content: space-between; align-items: center; }
 .tag-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #f0f2f5; }
+.field-error { margin-top: 4px; font-size: 12px; color: #f56c6c; }
 </style>

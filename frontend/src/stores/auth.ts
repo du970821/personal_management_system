@@ -1,6 +1,13 @@
 import { defineStore } from 'pinia'
 import { api, setCsrfToken } from '@/api/http'
-import type { AuthSession, UserPublic } from '@/api/types'
+import type {
+  AuthSession,
+  ChangePasswordResponse,
+  LoginResponse,
+  RegisterResponse,
+  StepUpResponse,
+  UserPublic,
+} from '@/api/types'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -42,10 +49,22 @@ export const useAuthStore = defineStore('auth', {
         this.initializing = false
       }
     },
-    async login(email: string, password: string) {
-      return api<{ mfa_required: boolean; expires_in: number }>('/auth/login', {
+    async login(email: string, password: string): Promise<LoginResponse> {
+      return api<LoginResponse>('/auth/login', {
         method: 'POST',
         body: { email, password },
+      })
+    },
+    async register(email: string, password: string): Promise<RegisterResponse> {
+      return api<RegisterResponse>('/auth/register', {
+        method: 'POST',
+        body: { email, password },
+      })
+    },
+    async changePassword(currentPassword: string, newPassword: string): Promise<ChangePasswordResponse> {
+      return api<ChangePasswordResponse>('/auth/change-password', {
+        method: 'POST',
+        body: { current_password: currentPassword, new_password: newPassword },
       })
     },
     async verifyTotp(code: string) {
@@ -56,10 +75,12 @@ export const useAuthStore = defineStore('auth', {
       this.applySession(session)
       return session
     },
-    async stepUp(password: string, code: string) {
-      const result = await api<{ step_up_until: string }>('/auth/step-up', {
+    async stepUp(password: string, code?: string): Promise<StepUpResponse> {
+      const body: { password: string; code?: string } = { password }
+      if (code) body.code = code
+      const result = await api<StepUpResponse>('/auth/step-up', {
         method: 'POST',
-        body: { password, code },
+        body,
       })
       if (this.session) this.session.step_up_until = result.step_up_until
       return result

@@ -37,22 +37,24 @@ def _get_item(db: Session, user_id, item_id: str) -> VaultItem:
     return item
 
 
-def _validate_tag_ids(db: Session, tag_ids: list[uuid.UUID]) -> list[uuid.UUID]:
+def _validate_tag_ids(db: Session, user_id, tag_ids: list[uuid.UUID]) -> list[uuid.UUID]:
     if not tag_ids:
         return []
     unique = list(dict.fromkeys(tag_ids))
-    found = set(db.scalars(select(Tag.id).where(Tag.id.in_(unique))).all())
+    found = set(db.scalars(select(Tag.id).where(Tag.id.in_(unique), Tag.user_id == user_id)).all())
     if len(found) != len(unique):
         raise not_found("标签不存在")
     return unique
 
 
-def _replace_tags(db: Session, entity_id: uuid.UUID, tag_ids: list[uuid.UUID]) -> None:
+def _replace_tags(db: Session, user_id, entity_id: uuid.UUID, tag_ids: list[uuid.UUID]) -> None:
     db.query(Tagging).filter(
-        Tagging.entity_type == "vault_item", Tagging.entity_id == entity_id
+        Tagging.user_id == user_id,
+        Tagging.entity_type == "vault_item",
+        Tagging.entity_id == entity_id,
     ).delete(synchronize_session=False)
     for tid in tag_ids:
-        db.add(Tagging(tag_id=tid, entity_type="vault_item", entity_id=entity_id))
+        db.add(Tagging(user_id=user_id, tag_id=tid, entity_type="vault_item", entity_id=entity_id))
 
 
 @router.get("/items")
@@ -92,12 +94,16 @@ def list_vault_items(
         conds.append(
             VaultItem.id.in_(
                 select(Tagging.entity_id).where(
-                    Tagging.entity_type == "vault_item", Tagging.tag_id == tid
+                    Tagging.user_id == ctx.user.id,
+                    Tagging.entity_type == "vault_item",
+                    Tagging.tag_id == tid,
                 )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "vault_item")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == ctx.user.id, Favorite.entity_type == "vault_item"
+        )
         conds.append(VaultItem.id.in_(sub) if favorite else VaultItem.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -117,8 +123,8 @@ def list_vault_items(
     ).offset(offset).limit(limit)
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
-    tags_map = tags_for_entities(db, "vault_item", ids)
-    favs = favorite_ids(db, "vault_item", ids)
+    tags_map = tags_for_entities(db, ctx.user.id, "vault_item", ids)
+    favs = favorite_ids(db, ctx.user.id, "vault_item", ids)
     return page_result(
         [serialize_vault_public(db, r, tags=tags_map.get(r.id, []), fav=r.id in favs) for r in rows],
         total,
@@ -133,7 +139,7 @@ def create_vault_item(payload: VaultItemCreate, request: Request, db: Session = 
     require_step_up(ctx)
     settings = get_settings()
     crypto = VaultCrypto.from_settings(settings)
-    tag_ids = _validate_tag_ids(db, payload.tag_ids or [])
+    tag_ids = _validate_tag_ids(db, ctx.user.id, payload.tag_ids or [])
     item_id = uuid.uuid4()
     try:
         enc = crypto.encrypt_payload(
@@ -162,7 +168,7 @@ def create_vault_item(payload: VaultItemCreate, request: Request, db: Session = 
     )
     db.add(item)
     for tid in tag_ids:
-        db.add(Tagging(tag_id=tid, entity_type="vault_item", entity_id=item.id))
+        db.add(Tagging(user_id=ctx.user.id, tag_id=tid, entity_type="vault_item", entity_id=item.id))
     audit(
         db,
         "vault_create",
@@ -235,8 +241,8 @@ def update_vault_item(
         item.payload_version = 1
         item.has_note = enc.has_note
     if "tag_ids" in data:
-        tag_ids = _validate_tag_ids(db, data["tag_ids"] or [])
-        _replace_tags(db, item.id, tag_ids)
+        tag_ids = _validate_tag_ids(db, ctx.user.id, data["tag_ids"] or [])
+        _replace_tags(db, ctx.user.id, item.id, tag_ids)
     for field in ("name", "item_type", "account_label", "url"):
         if field in data:
             setattr(item, field, data[field])
@@ -259,7 +265,7 @@ def delete_vault_item(item_id: str, request: Request, db: Session = Depends(get_
     ctx: AuthContext = get_ctx(request)
     require_step_up(ctx)
     item = _get_item(db, ctx.user.id, item_id)
-    cleanup_entity_refs(db, "vault_item", item.id)
+    cleanup_entity_refs(db, ctx.user.id, "vault_item", item.id)
     audit(
         db,
         "vault_delete",

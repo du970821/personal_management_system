@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..db import get_db
+from ..deps import AuthContext, get_ctx
 from ..errors import conflict, not_found, validation_error
 from ..models import (
     CATEGORIES,
@@ -35,6 +36,7 @@ from ..serializers import (
     cleanup_entity_refs,
     entity_tags,
     favorite_ids,
+    get_owned,
     page_result,
     serialize_brand,
     serialize_purchase,
@@ -75,6 +77,7 @@ def _paginate_args(page: int, page_size: int):
 
 @router.get("/brands")
 def list_brands(
+    request: Request,
     q: str | None = Query(default=None, max_length=100),
     tag_id: str | None = None,
     favorite: bool | None = None,
@@ -83,10 +86,12 @@ def list_brands(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     stmt = select(Brand)
     count_stmt = select(func.count(Brand.id))
-    conds = []
+    conds = [Brand.user_id == user_id]
     if q and q.strip():
         from ..models import Tag
 
@@ -94,7 +99,12 @@ def list_brands(
         tag_sub = (
             select(Tagging.entity_id)
             .join(Tag, Tag.id == Tagging.tag_id)
-            .where(Tagging.entity_type == "brand", Tag.name.ilike(pattern, escape="\\"))
+            .where(
+                Tagging.user_id == user_id,
+                Tag.user_id == user_id,
+                Tagging.entity_type == "brand",
+                Tag.name.ilike(pattern, escape="\\"),
+            )
         )
         conds.append(
             or_(
@@ -111,11 +121,17 @@ def list_brands(
             raise validation_error("tag_id 不合法")
         conds.append(
             Brand.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "brand", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "brand",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "brand")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "brand"
+        )
         conds.append(Brand.id.in_(sub) if favorite else Brand.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -136,8 +152,8 @@ def list_brands(
     ).offset(offset).limit(limit)
     brands = db.scalars(stmt).all()
     ids = [b.id for b in brands]
-    tags_map = tags_for_entities(db, "brand", ids)
-    favs = favorite_ids(db, "brand", ids)
+    tags_map = tags_for_entities(db, user_id, "brand", ids)
+    favs = favorite_ids(db, user_id, "brand", ids)
     items = [
         serialize_brand(db, b, tags=tags_map.get(b.id, []), fav=b.id in favs) for b in brands
     ]
@@ -145,13 +161,17 @@ def list_brands(
 
 
 @router.post("/brands", status_code=201)
-def create_brand(payload: BrandCreate, db: Session = Depends(get_db)):
-    existing = db.scalars(select(Brand).where(func.lower(Brand.name) == payload.name.lower())).first()
+def create_brand(payload: BrandCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
+    existing = db.scalars(
+        select(Brand).where(Brand.user_id == user_id, func.lower(Brand.name) == payload.name.lower())
+    ).first()
     if existing:
         raise conflict("品牌名称已存在")
     if payload.price_min is not None and payload.price_max is not None and payload.price_min > payload.price_max:
         raise validation_error("最低价不能高于最高价")
-    brand = Brand(**payload.model_dump())
+    brand = Brand(user_id=user_id, **payload.model_dump())
     db.add(brand)
     try:
         db.commit()
@@ -162,28 +182,25 @@ def create_brand(payload: BrandCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/brands/{brand_id}")
-def get_brand(brand_id: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(brand_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+def get_brand(brand_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    brand = get_owned(db, Brand, brand_id, ctx.user.id, message="品牌不存在")
     return serialize_brand(db, brand)
 
 
 @router.patch("/brands/{brand_id}")
-def update_brand(brand_id: str, payload: BrandUpdate, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(brand_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+def update_brand(brand_id: str, payload: BrandUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
+    brand = get_owned(db, Brand, brand_id, user_id, message="品牌不存在")
     data = payload.model_dump(exclude_unset=True)
     if "name" in data:
         existing = db.scalars(
-            select(Brand).where(func.lower(Brand.name) == data["name"].lower(), Brand.id != brand.id)
+            select(Brand).where(
+                Brand.user_id == user_id,
+                func.lower(Brand.name) == data["name"].lower(),
+                Brand.id != brand.id,
+            )
         ).first()
         if existing:
             raise conflict("品牌名称已存在")
@@ -202,30 +219,25 @@ def update_brand(brand_id: str, payload: BrandUpdate, db: Session = Depends(get_
 
 
 @router.delete("/brands/{brand_id}", status_code=204)
-def delete_brand(brand_id: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(brand_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
-    has_purchase = db.scalar(select(func.count(Purchase.id)).where(Purchase.brand_id == brand.id))
+def delete_brand(brand_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
+    brand = get_owned(db, Brand, brand_id, user_id, message="品牌不存在")
+    has_purchase = db.scalar(
+        select(func.count(Purchase.id)).where(Purchase.brand_id == brand.id, Purchase.user_id == user_id)
+    )
     if has_purchase:
         raise conflict("存在购买记录，不能删除该品牌")
-    cleanup_entity_refs(db, "brand", brand.id)
+    cleanup_entity_refs(db, user_id, "brand", brand.id)
     db.delete(brand)
     db.commit()
     return Response(status_code=204)
 
 
 @router.post("/brands/{brand_id}/stores", status_code=201)
-def add_store(brand_id: str, payload: BrandStoreCreate, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(brand_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+def add_store(brand_id: str, payload: BrandStoreCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    brand = get_owned(db, Brand, brand_id, ctx.user.id, message="品牌不存在")
     store = BrandStore(brand_id=brand.id, **payload.model_dump())
     db.add(store)
     db.commit()
@@ -233,14 +245,12 @@ def add_store(brand_id: str, payload: BrandStoreCreate, db: Session = Depends(ge
 
 
 @router.patch("/brands/{brand_id}/stores/{store_id}")
-def update_store(brand_id: str, store_id: str, payload: BrandStoreUpdate, db: Session = Depends(get_db)):
+def update_store(brand_id: str, store_id: str, payload: BrandStoreUpdate, request: Request, db: Session = Depends(get_db)):
     from ..serializers import parse_uuid
 
-    uid = parse_uuid(brand_id)
+    ctx: AuthContext = get_ctx(request)
     sid = parse_uuid(store_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+    brand = get_owned(db, Brand, brand_id, ctx.user.id, message="品牌不存在")
     store = db.get(BrandStore, sid) if sid else None
     if store is None or store.brand_id != brand.id:
         raise not_found("店铺链接不存在")
@@ -251,14 +261,12 @@ def update_store(brand_id: str, store_id: str, payload: BrandStoreUpdate, db: Se
 
 
 @router.delete("/brands/{brand_id}/stores/{store_id}", status_code=204)
-def delete_store(brand_id: str, store_id: str, db: Session = Depends(get_db)):
+def delete_store(brand_id: str, store_id: str, request: Request, db: Session = Depends(get_db)):
     from ..serializers import parse_uuid
 
-    uid = parse_uuid(brand_id)
+    ctx: AuthContext = get_ctx(request)
     sid = parse_uuid(store_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+    brand = get_owned(db, Brand, brand_id, ctx.user.id, message="品牌不存在")
     store = db.get(BrandStore, sid) if sid else None
     if store is None or store.brand_id != brand.id:
         raise not_found("店铺链接不存在")
@@ -268,13 +276,9 @@ def delete_store(brand_id: str, store_id: str, db: Session = Depends(get_db)):
 
 
 @router.put("/brands/{brand_id}/sizes/{category}")
-def upsert_size(brand_id: str, category: str, payload: SizeProfileUpsert, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(brand_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+def upsert_size(brand_id: str, category: str, payload: SizeProfileUpsert, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    brand = get_owned(db, Brand, brand_id, ctx.user.id, message="品牌不存在")
     if category not in CATEGORIES:
         raise validation_error("品类取值不合法")
     size = db.scalars(
@@ -291,13 +295,9 @@ def upsert_size(brand_id: str, category: str, payload: SizeProfileUpsert, db: Se
 
 
 @router.delete("/brands/{brand_id}/sizes/{category}", status_code=204)
-def delete_size(brand_id: str, category: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(brand_id)
-    brand = db.get(Brand, uid) if uid else None
-    if brand is None:
-        raise not_found("品牌不存在")
+def delete_size(brand_id: str, category: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    brand = get_owned(db, Brand, brand_id, ctx.user.id, message="品牌不存在")
     size = db.scalars(
         select(SizeProfile).where(SizeProfile.brand_id == brand.id, SizeProfile.category == category)
     ).first()
@@ -313,6 +313,7 @@ def delete_size(brand_id: str, category: str, db: Session = Depends(get_db)):
 
 @router.get("/purchases")
 def list_purchases(
+    request: Request,
     brand_id: str | None = None,
     category: str | None = None,
     q: str | None = Query(default=None, max_length=100),
@@ -327,6 +328,8 @@ def list_purchases(
 ):
     from ..serializers import parse_uuid
 
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     if purchased_from and purchased_to and purchased_from > purchased_to:
         raise validation_error("开始日期不能晚于结束日期")
@@ -334,7 +337,7 @@ def list_purchases(
         raise validation_error("品类取值不合法")
     stmt = select(Purchase)
     count_stmt = select(func.count(Purchase.id))
-    conds = []
+    conds = [Purchase.user_id == user_id]
     if brand_id:
         bid = parse_uuid(brand_id)
         if bid is None:
@@ -357,11 +360,17 @@ def list_purchases(
             raise validation_error("tag_id 不合法")
         conds.append(
             Purchase.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "purchase", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "purchase",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "purchase")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "purchase"
+        )
         conds.append(Purchase.id.in_(sub) if favorite else Purchase.id.not_in(sub))
     if purchased_from:
         conds.append(Purchase.purchased_at >= purchased_from)
@@ -387,9 +396,9 @@ def list_purchases(
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
     brand_ids = {r.brand_id for r in rows}
-    brands = {b.id: b.name for b in db.scalars(select(Brand).where(Brand.id.in_(brand_ids))).all()} if brand_ids else {}
-    tags_map = tags_for_entities(db, "purchase", ids)
-    favs = favorite_ids(db, "purchase", ids)
+    brands = {b.id: b.name for b in db.scalars(select(Brand).where(Brand.id.in_(brand_ids), Brand.user_id == user_id)).all()} if brand_ids else {}
+    tags_map = tags_for_entities(db, user_id, "purchase", ids)
+    favs = favorite_ids(db, user_id, "purchase", ids)
     items = [
         serialize_purchase(
             db, r, brand_name=brands.get(r.brand_id, ""), tags=tags_map.get(r.id, []), fav=r.id in favs
@@ -400,38 +409,29 @@ def list_purchases(
 
 
 @router.post("/purchases", status_code=201)
-def create_purchase(payload: PurchaseCreate, db: Session = Depends(get_db)):
-    brand = db.get(Brand, payload.brand_id)
-    if brand is None:
-        raise not_found("品牌不存在")
-    purchase = Purchase(**payload.model_dump())
+def create_purchase(payload: PurchaseCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    brand = get_owned(db, Brand, payload.brand_id, ctx.user.id, message="品牌不存在")
+    purchase = Purchase(user_id=ctx.user.id, **payload.model_dump())
     db.add(purchase)
     db.commit()
     return serialize_purchase(db, purchase)
 
 
 @router.get("/purchases/{purchase_id}")
-def get_purchase(purchase_id: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(purchase_id)
-    p = db.get(Purchase, uid) if uid else None
-    if p is None:
-        raise not_found("购买记录不存在")
+def get_purchase(purchase_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    p = get_owned(db, Purchase, purchase_id, ctx.user.id, message="购买记录不存在")
     return serialize_purchase(db, p)
 
 
 @router.patch("/purchases/{purchase_id}")
-def update_purchase(purchase_id: str, payload: PurchaseUpdate, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(purchase_id)
-    p = db.get(Purchase, uid) if uid else None
-    if p is None:
-        raise not_found("购买记录不存在")
+def update_purchase(purchase_id: str, payload: PurchaseUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    p = get_owned(db, Purchase, purchase_id, ctx.user.id, message="购买记录不存在")
     data = payload.model_dump(exclude_unset=True)
-    if "brand_id" in data and data["brand_id"] is not None and db.get(Brand, data["brand_id"]) is None:
-        raise not_found("品牌不存在")
+    if "brand_id" in data and data["brand_id"] is not None:
+        get_owned(db, Brand, data["brand_id"], ctx.user.id, message="品牌不存在")
     for k, v in data.items():
         setattr(p, k, v)
     db.commit()
@@ -439,14 +439,10 @@ def update_purchase(purchase_id: str, payload: PurchaseUpdate, db: Session = Dep
 
 
 @router.delete("/purchases/{purchase_id}", status_code=204)
-def delete_purchase(purchase_id: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(purchase_id)
-    p = db.get(Purchase, uid) if uid else None
-    if p is None:
-        raise not_found("购买记录不存在")
-    cleanup_entity_refs(db, "purchase", p.id)
+def delete_purchase(purchase_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    p = get_owned(db, Purchase, purchase_id, ctx.user.id, message="购买记录不存在")
+    cleanup_entity_refs(db, ctx.user.id, "purchase", p.id)
     db.delete(p)
     db.commit()
     return Response(status_code=204)
@@ -457,6 +453,7 @@ def delete_purchase(purchase_id: str, db: Session = Depends(get_db)):
 
 @router.get("/wishlist")
 def list_wishlist(
+    request: Request,
     status: str | None = None,
     brand_id: str | None = None,
     q: str | None = Query(default=None, max_length=100),
@@ -469,12 +466,14 @@ def list_wishlist(
 ):
     from ..serializers import parse_uuid
 
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     if status and status not in ("wanted", "ordered", "acquired", "dropped"):
         raise validation_error("状态取值不合法")
     stmt = select(WishlistItem)
     count_stmt = select(func.count(WishlistItem.id))
-    conds = []
+    conds = [WishlistItem.user_id == user_id]
     if status:
         conds.append(WishlistItem.status == status)
     if brand_id:
@@ -493,11 +492,17 @@ def list_wishlist(
             raise validation_error("tag_id 不合法")
         conds.append(
             WishlistItem.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "wishlist", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "wishlist",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "wishlist")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "wishlist"
+        )
         conds.append(WishlistItem.id.in_(sub) if favorite else WishlistItem.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -518,9 +523,9 @@ def list_wishlist(
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
     brand_ids = {r.brand_id for r in rows if r.brand_id}
-    brands = {b.id: b.name for b in db.scalars(select(Brand).where(Brand.id.in_(brand_ids))).all()} if brand_ids else {}
-    tags_map = tags_for_entities(db, "wishlist", ids)
-    favs = favorite_ids(db, "wishlist", ids)
+    brands = {b.id: b.name for b in db.scalars(select(Brand).where(Brand.id.in_(brand_ids), Brand.user_id == user_id)).all()} if brand_ids else {}
+    tags_map = tags_for_entities(db, user_id, "wishlist", ids)
+    favs = favorite_ids(db, user_id, "wishlist", ids)
     items = [
         serialize_wishlist(
             db,
@@ -535,37 +540,30 @@ def list_wishlist(
 
 
 @router.post("/wishlist", status_code=201)
-def create_wishlist(payload: WishlistItemCreate, db: Session = Depends(get_db)):
-    if payload.brand_id is not None and db.get(Brand, payload.brand_id) is None:
-        raise not_found("品牌不存在")
-    item = WishlistItem(**payload.model_dump())
+def create_wishlist(payload: WishlistItemCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    if payload.brand_id is not None:
+        get_owned(db, Brand, payload.brand_id, ctx.user.id, message="品牌不存在")
+    item = WishlistItem(user_id=ctx.user.id, **payload.model_dump())
     db.add(item)
     db.commit()
     return serialize_wishlist(db, item)
 
 
 @router.get("/wishlist/{item_id}")
-def get_wishlist(item_id: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(item_id)
-    item = db.get(WishlistItem, uid) if uid else None
-    if item is None:
-        raise not_found("愿望单条目不存在")
+def get_wishlist(item_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = get_owned(db, WishlistItem, item_id, ctx.user.id, message="愿望单条目不存在")
     return serialize_wishlist(db, item)
 
 
 @router.patch("/wishlist/{item_id}")
-def update_wishlist(item_id: str, payload: WishlistItemUpdate, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(item_id)
-    item = db.get(WishlistItem, uid) if uid else None
-    if item is None:
-        raise not_found("愿望单条目不存在")
+def update_wishlist(item_id: str, payload: WishlistItemUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = get_owned(db, WishlistItem, item_id, ctx.user.id, message="愿望单条目不存在")
     data = payload.model_dump(exclude_unset=True)
-    if "brand_id" in data and data["brand_id"] is not None and db.get(Brand, data["brand_id"]) is None:
-        raise not_found("品牌不存在")
+    if "brand_id" in data and data["brand_id"] is not None:
+        get_owned(db, Brand, data["brand_id"], ctx.user.id, message="品牌不存在")
     for k, v in data.items():
         setattr(item, k, v)
     db.commit()
@@ -573,39 +571,31 @@ def update_wishlist(item_id: str, payload: WishlistItemUpdate, db: Session = Dep
 
 
 @router.delete("/wishlist/{item_id}", status_code=204)
-def delete_wishlist(item_id: str, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(item_id)
-    item = db.get(WishlistItem, uid) if uid else None
-    if item is None:
-        raise not_found("愿望单条目不存在")
-    cleanup_entity_refs(db, "wishlist", item.id)
+def delete_wishlist(item_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = get_owned(db, WishlistItem, item_id, ctx.user.id, message="愿望单条目不存在")
+    cleanup_entity_refs(db, ctx.user.id, "wishlist", item.id)
     db.delete(item)
     db.commit()
     return Response(status_code=204)
 
 
 @router.post("/wishlist/{item_id}/convert", status_code=201)
-def convert_wishlist(item_id: str, payload: WishlistConvertRequest, db: Session = Depends(get_db)):
-    from ..serializers import parse_uuid
-
-    uid = parse_uuid(item_id)
-    item = db.get(WishlistItem, uid) if uid else None
-    if item is None:
-        raise not_found("愿望单条目不存在")
+def convert_wishlist(item_id: str, payload: WishlistConvertRequest, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
+    item = get_owned(db, WishlistItem, item_id, user_id, message="愿望单条目不存在")
     if item.status not in ("wanted", "ordered"):
         raise conflict("该愿望单条目当前状态不可转换")
     brand_id = payload.brand_id or item.brand_id
     if brand_id is None:
         raise validation_error("愿望单缺少品牌，请选择品牌")
-    brand = db.get(Brand, brand_id)
-    if brand is None:
-        raise not_found("品牌不存在")
+    brand = get_owned(db, Brand, brand_id, user_id, message="品牌不存在")
     size_label = payload.size_label if payload.size_label is not None else item.size_label
     if not size_label or not size_label.strip():
         raise validation_error("购买尺码不能为空")
     purchase = Purchase(
+        user_id=user_id,
         brand_id=brand.id,
         item_name=item.name,
         category=item.category,

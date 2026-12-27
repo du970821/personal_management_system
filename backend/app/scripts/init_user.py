@@ -5,11 +5,12 @@ import sys
 from datetime import datetime, timezone
 from email.utils import parseaddr
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from ..config import ConfigError, get_settings
 from ..db import get_session_factory
-from ..models import Session as SessionModel, User, UserSettings
+from ..models import MfaChallenge, Session as SessionModel, User, UserSettings
+from ..schemas import validate_password_policy
 from ..security.crypto import VaultCrypto
 from ..security.passwords import hash_password
 from ..security.totp import generate_secret
@@ -26,9 +27,10 @@ def _validate_email(value: str) -> str:
 
 
 def _validate_password(password: str) -> str:
-    if not password or "change-me" in password.lower() or len(password) < 12:
-        raise ScriptError("ADMIN_PASSWORD 缺失、为占位符或长度不足 12 位")
-    return password
+    try:
+        return validate_password_policy(password)
+    except ValueError as exc:
+        raise ScriptError(f"ADMIN_PASSWORD 不合规：{exc}") from exc
 
 
 def _revoke_sessions(db, user_id) -> int:
@@ -38,6 +40,14 @@ def _revoke_sessions(db, user_id) -> int:
         .values(revoked_at=datetime.now(timezone.utc))
     )
     return int(result.rowcount or 0)
+
+
+def _consume_challenges(db, user_id) -> None:
+    db.execute(
+        update(MfaChallenge)
+        .where(MfaChallenge.user_id == user_id, MfaChallenge.consumed_at.is_(None))
+        .values(consumed_at=datetime.now(timezone.utc))
+    )
 
 
 def _set_totp(db, user: User, settings, crypto: VaultCrypto) -> tuple[str, str]:
@@ -52,7 +62,7 @@ def _set_totp(db, user: User, settings, crypto: VaultCrypto) -> tuple[str, str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Initialize the single PMS user")
+    parser = argparse.ArgumentParser(description="Initialize or update the admin PMS user")
     parser.add_argument("--reset-totp", action="store_true")
     parser.add_argument("--reset-password", action="store_true")
     args = parser.parse_args(argv)
@@ -63,10 +73,10 @@ def main(argv: list[str] | None = None) -> int:
         crypto = VaultCrypto.from_settings(settings)
         session_factory = get_session_factory()
         with session_factory() as db:
-            user = db.scalars(select(User).order_by(User.created_at)).first()
+            user = db.scalars(select(User).where(func.lower(User.email) == email)).first()
             if user is None:
                 password = _validate_password(settings.admin_password)
-                user = User(email=email, password_hash=hash_password(password))
+                user = User(email=email, password_hash=hash_password(password), totp_enabled=False)
                 db.add(user)
                 db.flush()
                 if db.get(UserSettings, user.id) is None:
@@ -94,13 +104,16 @@ def main(argv: list[str] | None = None) -> int:
             if args.reset_password:
                 password = _validate_password(settings.admin_password)
                 user.password_hash = hash_password(password)
+                user.updated_at = datetime.now(timezone.utc)
                 revoked = _revoke_sessions(db, user.id)
+                _consume_challenges(db, user.id)
                 audit(db, "reset_password", user_id=user.id, metadata={"revoked_sessions": revoked})
                 changed = True
                 print(f"password reset for user; revoked sessions: {revoked}")
             if args.reset_totp:
                 secret, paths = _set_totp(db, user, settings, crypto)
                 withdrawn = _revoke_sessions(db, user.id)
+                _consume_challenges(db, user.id)
                 audit(db, "reset_totp", user_id=user.id, metadata={"revoked_sessions": withdrawn})
                 changed = True
                 print(f"totp reset for user; revoked sessions: {withdrawn}")

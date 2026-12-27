@@ -12,6 +12,12 @@ const router = createRouter({
       meta: { public: true, title: '登录' },
     },
     {
+      path: '/register',
+      name: 'register',
+      component: () => import('@/views/RegisterView.vue'),
+      meta: { public: true, title: '注册' },
+    },
+    {
       path: '/',
       component: () => import('@/layouts/AppLayout.vue'),
       children: [
@@ -44,7 +50,7 @@ router.beforeEach(async (to) => {
   const auth = useAuthStore()
   await auth.init()
   if (to.meta.public) {
-    if (to.path === '/login' && auth.isAuthenticated) {
+    if ((to.path === '/login' || to.path === '/register') && auth.isAuthenticated) {
       return safeNextPath(to.query.next, '/')
     }
     return true

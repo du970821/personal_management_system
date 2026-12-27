@@ -24,6 +24,23 @@ export interface AuthSession {
   }
 }
 
+export type LoginResponse =
+  | { mfa_required: true; expires_in: number }
+  | ({ mfa_required: false } & AuthSession)
+
+export interface RegisterResponse {
+  user: UserPublic
+}
+
+export interface ChangePasswordResponse {
+  changed: boolean
+  revoked_other_sessions: number
+}
+
+export interface StepUpResponse {
+  step_up_until: string
+}
+
 export interface Tag {
   id: string
   name: string

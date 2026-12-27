@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
@@ -16,6 +16,7 @@ const code = ref('')
 const loading = ref(false)
 const error = ref('')
 const retrySeconds = ref(0)
+const registeredSuccess = ref(false)
 let countdownTimer: number | null = null
 
 function startCountdown(seconds: number) {
@@ -38,10 +39,15 @@ async function submitPassword() {
   }
   loading.value = true
   try {
-    await auth.login(email.value.trim(), password.value)
+    const result = await auth.login(email.value.trim(), password.value)
     password.value = ''
     code.value = ''
-    step.value = 'totp'
+    if (result.mfa_required) {
+      step.value = 'totp'
+    } else {
+      auth.applySession(result)
+      await router.replace(safeNextPath(route.query.next, '/'))
+    }
   } catch (err) {
     error.value = errorMessage(err)
     if (err instanceof ApiError && err.retryAfter) startCountdown(err.retryAfter)
@@ -75,6 +81,17 @@ function backToPassword() {
   error.value = ''
 }
 
+function goRegister() {
+  void router.push('/register')
+}
+
+onMounted(() => {
+  if (typeof route.query.email === 'string' && route.query.email.length <= 320) {
+    email.value = route.query.email
+  }
+  registeredSuccess.value = route.query.registered === '1'
+})
+
 onBeforeUnmount(() => {
   if (countdownTimer) window.clearInterval(countdownTimer)
 })
@@ -87,7 +104,9 @@ onBeforeUnmount(() => {
         <div class="login-title">个人管理系统</div>
       </template>
       <el-alert type="info" :closable="false" show-icon class="login-note"
-        title="仅限本人使用，无注册入口。首次访问自签名 HTTPS 时请在浏览器中确认继续。" />
+        title="首次使用可注册新账号；管理员仍使用密码 + 动态码登录。" />
+      <el-alert v-if="registeredSuccess" type="success" :closable="false" show-icon class="login-note"
+        title="注册成功，请使用新账号登录" data-testid="login-success" />
       <template v-if="step === 'password'">
         <el-form label-position="top" @submit.prevent="submitPassword">
           <el-form-item label="邮箱">
@@ -98,8 +117,11 @@ onBeforeUnmount(() => {
           </el-form-item>
           <el-alert v-if="error" type="error" :closable="false" :title="error" class="login-error" />
           <el-button type="primary" class="full-button" :loading="loading" :disabled="retrySeconds > 0" data-testid="login-submit" @click="submitPassword">
-            {{ retrySeconds > 0 ? `请等待 ${retrySeconds} 秒` : '下一步：动态码' }}
+            {{ retrySeconds > 0 ? `请等待 ${retrySeconds} 秒` : '登录' }}
           </el-button>
+          <div class="register-entry">
+            <el-button link type="primary" data-testid="register-link" @click="goRegister">还没有账号？注册</el-button>
+          </div>
         </el-form>
       </template>
       <template v-else>
@@ -122,7 +144,7 @@ onBeforeUnmount(() => {
           <el-button class="full-button" @click="backToPassword">返回重新输入密码</el-button>
         </el-form>
       </template>
-      <p class="hint">丢失验证器时请联系运维人员执行 TOTP 重置，系统不提供在线重置或找回入口。</p>
+      <p class="hint">动态码（TOTP）仅管理员使用；丢失验证器请联系运维人员重置。密码可在登录后到“设置”中自行修改。</p>
     </el-card>
   </div>
 </template>
@@ -153,5 +175,9 @@ onBeforeUnmount(() => {
 .full-button {
   width: 100%;
   margin: 8px 0 0;
+}
+.register-entry {
+  margin-top: 8px;
+  text-align: center;
 }
 </style>

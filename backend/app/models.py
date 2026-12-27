@@ -130,6 +130,20 @@ class LoginAttempt(Base):
     )
 
 
+class RegistrationAttempt(Base):
+    __tablename__ = "registration_attempts"
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    email_lower: Mapped[str] = mapped_column(String(320), nullable=False)
+    ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    __table_args__ = (
+        Index("ix_registration_attempts_email_time", "email_lower", "created_at"),
+        Index("ix_registration_attempts_ip_time", "ip", "created_at"),
+        Index("ix_registration_attempts_time", "created_at"),
+    )
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -153,12 +167,16 @@ class AuditEvent(Base):
 class Tag(Base):
     __tablename__ = "tags"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(40), nullable=False)
     color: Mapped[str] = mapped_column(String(7), nullable=False, default="#409EFF")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
-        Index("uq_tags_lower_name", func.lower(name), unique=True),
+        Index("uq_tags_user_lower_name", "user_id", func.lower(name), unique=True),
+        Index("ix_tags_user", "user_id"),
         CheckConstraint("color ~ '^#[0-9A-Fa-f]{6}$'", name="ck_tags_color"),
     )
 
@@ -170,19 +188,26 @@ class Tagging(Base):
     )
     entity_type: Mapped[str] = mapped_column(String(32), primary_key=True)
     entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     __table_args__ = (
         Index("ix_taggings_entity", "entity_type", "entity_id"),
+        Index("ix_taggings_user_entity", "user_id", "entity_type", "entity_id"),
         _enum_check("entity_type", ENTITY_TYPES, "ck_taggings_entity_type"),
     )
 
 
 class Favorite(Base):
     __tablename__ = "favorites"
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
     entity_type: Mapped[str] = mapped_column(String(32), primary_key=True)
     entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     __table_args__ = (
-        Index("ix_favorites_type_time", "entity_type", "created_at"),
+        Index("ix_favorites_user_type_time", "user_id", "entity_type", "created_at"),
         _enum_check("entity_type", ENTITY_TYPES, "ck_favorites_entity_type"),
     )
 
@@ -190,6 +215,9 @@ class Favorite(Base):
 class Brand(Base):
     __tablename__ = "brands"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     price_min: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
@@ -198,7 +226,8 @@ class Brand(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
-        Index("uq_brands_lower_name", func.lower(name), unique=True),
+        Index("uq_brands_user_lower_name", "user_id", func.lower(name), unique=True),
+        Index("ix_brands_user", "user_id"),
         CheckConstraint("price_min IS NULL OR price_min >= 0", name="ck_brands_price_min"),
         CheckConstraint("price_max IS NULL OR price_max >= 0", name="ck_brands_price_max"),
         CheckConstraint(
@@ -243,6 +272,9 @@ class SizeProfile(Base):
 class Purchase(Base):
     __tablename__ = "purchases"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     brand_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("brands.id", ondelete="RESTRICT"), nullable=False
     )
@@ -259,6 +291,7 @@ class Purchase(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_purchases_user", "user_id"),
         Index("ix_purchases_brand", "brand_id"),
         Index("ix_purchases_purchased_at", "purchased_at"),
         Index("ix_purchases_category", "category"),
@@ -272,6 +305,9 @@ class Purchase(Base):
 class WishlistItem(Base):
     __tablename__ = "wishlist_items"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     brand_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("brands.id", ondelete="SET NULL"), nullable=True
     )
@@ -287,6 +323,7 @@ class WishlistItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_wishlist_user", "user_id"),
         Index("ix_wishlist_status", "status"),
         Index("ix_wishlist_brand", "brand_id"),
         Index("ix_wishlist_created", "created_at"),
@@ -301,6 +338,9 @@ class WishlistItem(Base):
 class Subscription(Base):
     __tablename__ = "subscriptions"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     service_name: Mapped[str] = mapped_column(String(120), nullable=False)
     plan: Mapped[str | None] = mapped_column(String(120), nullable=True)
     amount: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
@@ -318,6 +358,7 @@ class Subscription(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_subscriptions_user", "user_id"),
         Index("ix_subscriptions_status_renewal", "status", "next_renewal_date"),
         Index("ix_subscriptions_created", "created_at"),
         _enum_check("billing_cycle", BILLING_CYCLES, "ck_subscriptions_cycle"),
@@ -351,6 +392,9 @@ class SubscriptionRenewal(Base):
 class Asset(Base):
     __tablename__ = "assets"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     category: Mapped[str | None] = mapped_column(String(80), nullable=True)
     manufacturer: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -368,6 +412,7 @@ class Asset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_assets_user", "user_id"),
         Index("ix_assets_warranty", "warranty_expires_on"),
         Index("ix_assets_status", "status"),
         _enum_check("status", ASSET_STATUSES, "ck_assets_status"),
@@ -380,6 +425,9 @@ class Asset(Base):
 class Document(Base):
     __tablename__ = "documents"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     doc_type: Mapped[str] = mapped_column(String(32), nullable=False, default="other")
     expires_on: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -390,6 +438,7 @@ class Document(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_documents_user", "user_id"),
         Index("ix_documents_expires", "expires_on"),
         Index("ix_documents_type", "doc_type"),
         _enum_check("doc_type", DOC_TYPES, "ck_documents_type"),
@@ -400,6 +449,9 @@ class Document(Base):
 class InsurancePolicy(Base):
     __tablename__ = "insurance_policies"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     insurer: Mapped[str | None] = mapped_column(String(120), nullable=True)
     coverage_type: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -413,6 +465,7 @@ class InsurancePolicy(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_insurance_user", "user_id"),
         Index("ix_insurance_expires", "expires_on"),
         CheckConstraint("premium IS NULL OR premium >= 0", name="ck_insurance_premium"),
         CheckConstraint("cardinality(remind_days) <= 5", name="ck_insurance_remind_days"),
@@ -452,6 +505,9 @@ class VaultItem(Base):
 class Todo(Base):
     __tablename__ = "todos"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
     title: Mapped[str] = mapped_column(String(120), nullable=False)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -462,6 +518,7 @@ class Todo(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        Index("ix_todos_user", "user_id"),
         Index("ix_todos_status_due", "status", "due_at"),
         Index("ix_todos_remind_at", "remind_at"),
         _enum_check("status", TODO_STATUSES, "ck_todos_status"),
@@ -497,7 +554,7 @@ class ReminderJob(Base):
     body: Mapped[str] = mapped_column(Text, nullable=False)
     link: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     channel: Mapped[str] = mapped_column(String(32), nullable=False)
-    dedupe_key: Mapped[str] = mapped_column(String(300), nullable=False, unique=True)
+    dedupe_key: Mapped[str] = mapped_column(String(300), nullable=False)
     scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -509,6 +566,7 @@ class ReminderJob(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
     __table_args__ = (
+        UniqueConstraint("user_id", "dedupe_key", name="uq_reminder_jobs_user_dedupe"),
         Index("ix_reminder_jobs_status_next", "status", "next_attempt_at"),
         Index("ix_reminder_jobs_user_created", "user_id", "created_at"),
         Index("ix_reminder_jobs_source", "source_type", "source_id"),

@@ -10,8 +10,7 @@ from typing import Sequence, Union
 
 from alembic import op
 
-from app.db import Base
-import app.models  # noqa: F401
+from app import schema_v1
 
 revision: str = "0001_initial"
 down_revision: Union[str, None] = None
@@ -52,7 +51,7 @@ TRGM_INDEXES = [
 def upgrade() -> None:
     bind = op.get_bind()
     op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
-    Base.metadata.create_all(bind=bind)
+    schema_v1.Base.metadata.create_all(bind=bind)
     for table, column in TRGM_INDEXES:
         op.execute(
             f'CREATE INDEX IF NOT EXISTS "ix_trgm_{table}_{column}" '
@@ -62,4 +61,4 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     bind = op.get_bind()
-    Base.metadata.drop_all(bind=bind)
+    schema_v1.Base.metadata.drop_all(bind=bind)

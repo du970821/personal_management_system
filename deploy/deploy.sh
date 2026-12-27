@@ -84,6 +84,7 @@ ENV_READ="$ENV_FILE"
 PUBLIC_HOST_VAL="$(env_get "$ENV_READ" PUBLIC_HOST "")"
 PUBLIC_PORT_VAL="$(env_get "$ENV_READ" PUBLIC_PORT "18080")"
 PUBLIC_URL_VAL="$(env_get "$ENV_READ" PUBLIC_URL "")"
+TLS_MODE_VAL="$(env_get "$ENV_READ" TLS_MODE "selfsigned")"
 POSTGRES_PASSWORD_VAL="$(env_get "$ENV_READ" POSTGRES_PASSWORD "")"
 APP_SECRET_KEY_VAL="$(env_get "$ENV_READ" APP_SECRET_KEY "")"
 VAULT_KEY_VAL="$(env_get "$ENV_READ" VAULT_MASTER_KEY "")"
@@ -108,13 +109,32 @@ else
   if ! [[ "$VAULT_KEY_VAL" =~ ^([0-9a-fA-F]{64}|[A-Za-z0-9+/]{43}=)$ ]]; then
     say "VAULT_MASTER_KEY 格式不合法（需 32 字节 Base64 或 64 位 hex）"; exit 2
   fi
+  case "$TLS_MODE_VAL" in
+    (none|selfsigned|provided) : ;;
+    (*) say "TLS_MODE 取值不合法（仅支持 selfsigned/provided/none）"; exit 2 ;;
+  esac
   if [ -n "$PUBLIC_URL_VAL" ]; then
-    case "$PUBLIC_URL_VAL" in (https://*) : ;; (*) say "PUBLIC_URL 必须以 https:// 开头"; exit 2;; esac
+    case "$PUBLIC_URL_VAL" in
+      (https://*) : ;;
+      (http://*)
+        if [ "$TLS_MODE_VAL" != "none" ]; then
+          say "只有 TLS_MODE=none 时 PUBLIC_URL 才可以使用 http://"
+          exit 2
+        fi
+        ;;
+      (*) say "PUBLIC_URL 必须以 http:// 或 https:// 开头（http 仅允许 TLS_MODE=none）"; exit 2 ;;
+    esac
   fi
 fi
 
 if [ -z "$PUBLIC_PORT_VAL" ]; then PUBLIC_PORT_VAL=18080; fi
-if [ -z "$PUBLIC_URL_VAL" ]; then PUBLIC_URL_VAL="https://${PUBLIC_HOST_VAL}:${PUBLIC_PORT_VAL}"; fi
+if [ -z "$PUBLIC_URL_VAL" ]; then
+  if [ "$TLS_MODE_VAL" = "none" ]; then
+    PUBLIC_URL_VAL="http://${PUBLIC_HOST_VAL}:${PUBLIC_PORT_VAL}"
+  else
+    PUBLIC_URL_VAL="https://${PUBLIC_HOST_VAL}:${PUBLIC_PORT_VAL}"
+  fi
+fi
 
 # 3. 准备运行目录与权限（仅正式发布）
 if [ "$DRY_RUN" = 0 ]; then

@@ -3,11 +3,12 @@ from __future__ import annotations
 import calendar
 from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
+from ..deps import AuthContext, get_ctx
 from ..errors import conflict, not_found, validation_error
 from ..models import (
     utcnow,
@@ -37,6 +38,7 @@ from ..serializers import (
     cleanup_entity_refs,
     entity_tags,
     favorite_ids,
+    get_owned,
     iso_date,
     money,
     page_result,
@@ -53,12 +55,10 @@ from .wardrobe import _apply_sort, _paginate_args, escape_like
 router = APIRouter(tags=["catalog"])
 
 
-def _default_remind_days(db: Session) -> list[int]:
-    user = db.scalars(select(User).limit(1)).first()
-    if user:
-        us = db.get(UserSettings, user.id)
-        if us and us.default_remind_days:
-            return list(us.default_remind_days)
+def _default_remind_days(db: Session, user_id) -> list[int]:
+    us = db.get(UserSettings, user_id)
+    if us and us.default_remind_days:
+        return list(us.default_remind_days)
     return [7, 1, 0]
 
 
@@ -91,6 +91,7 @@ def advance_renewal(day: date, billing_cycle: str, cycle_days: int | None) -> da
 
 @router.get("/subscriptions")
 def list_subscriptions(
+    request: Request,
     status: str | None = None,
     q: str | None = Query(default=None, max_length=100),
     due_before: date | None = None,
@@ -101,12 +102,14 @@ def list_subscriptions(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     if status and status not in ("active", "paused", "cancelled"):
         raise validation_error("状态取值不合法")
     stmt = select(Subscription)
     count_stmt = select(func.count(Subscription.id))
-    conds = []
+    conds = [Subscription.user_id == user_id]
     if status:
         conds.append(Subscription.status == status)
     if due_before:
@@ -127,11 +130,17 @@ def list_subscriptions(
             raise validation_error("tag_id 不合法")
         conds.append(
             Subscription.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "subscription", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "subscription",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "subscription")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "subscription"
+        )
         conds.append(Subscription.id.in_(sub) if favorite else Subscription.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -151,8 +160,8 @@ def list_subscriptions(
     ).offset(offset).limit(limit)
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
-    tags_map = tags_for_entities(db, "subscription", ids)
-    favs = favorite_ids(db, "subscription", ids)
+    tags_map = tags_for_entities(db, user_id, "subscription", ids)
+    favs = favorite_ids(db, user_id, "subscription", ids)
     items = [
         serialize_subscription(db, r, tags=tags_map.get(r.id, []), fav=r.id in favs) for r in rows
     ]
@@ -160,7 +169,9 @@ def list_subscriptions(
 
 
 @router.post("/subscriptions", status_code=201)
-def create_subscription(payload: SubscriptionCreate, db: Session = Depends(get_db)):
+def create_subscription(payload: SubscriptionCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     data = payload.model_dump()
     if data["billing_cycle"] == "custom":
         if not data.get("cycle_days"):
@@ -168,37 +179,37 @@ def create_subscription(payload: SubscriptionCreate, db: Session = Depends(get_d
     else:
         data["cycle_days"] = None
     if data.get("remind_days") is None:
-        data["remind_days"] = _default_remind_days(db)
-    sub = Subscription(**data)
+        data["remind_days"] = _default_remind_days(db, user_id)
+    sub = Subscription(user_id=user_id, **data)
     db.add(sub)
     db.commit()
     return serialize_subscription(db, sub)
 
 
-def _get_sub(db: Session, subscription_id: str, *, for_update: bool = False) -> Subscription:
+def _get_sub(db: Session, subscription_id: str, user_id, *, for_update: bool = False) -> Subscription:
     uid = parse_uuid(subscription_id)
     if uid is None:
         raise not_found("订阅不存在")
+    stmt = select(Subscription).where(Subscription.id == uid, Subscription.user_id == user_id)
     if for_update:
-        sub = db.scalars(
-            select(Subscription).where(Subscription.id == uid).with_for_update()
-        ).first()
-    else:
-        sub = db.get(Subscription, uid)
+        stmt = stmt.with_for_update()
+    sub = db.scalars(stmt).first()
     if sub is None:
         raise not_found("订阅不存在")
     return sub
 
 
 @router.get("/subscriptions/{subscription_id}")
-def get_subscription(subscription_id: str, db: Session = Depends(get_db)):
-    sub = _get_sub(db, subscription_id)
+def get_subscription(subscription_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    sub = _get_sub(db, subscription_id, ctx.user.id)
     return serialize_subscription(db, sub, include_renewals=True)
 
 
 @router.patch("/subscriptions/{subscription_id}")
-def update_subscription(subscription_id: str, payload: SubscriptionUpdate, db: Session = Depends(get_db)):
-    sub = _get_sub(db, subscription_id)
+def update_subscription(subscription_id: str, payload: SubscriptionUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    sub = _get_sub(db, subscription_id, ctx.user.id)
     data = payload.model_dump(exclude_unset=True)
     new_cycle = data.get("billing_cycle", sub.billing_cycle)
     new_days = data.get("cycle_days", sub.cycle_days)
@@ -220,16 +231,17 @@ def update_subscription(subscription_id: str, payload: SubscriptionUpdate, db: S
     for k, v in data.items():
         setattr(sub, k, v)
     if changed_reminder:
-        cancel_source_jobs(db, "subscription", sub.id)
+        cancel_source_jobs(db, ctx.user.id, "subscription", sub.id)
     db.commit()
     return serialize_subscription(db, sub, include_renewals=True)
 
 
 @router.delete("/subscriptions/{subscription_id}", status_code=204)
-def delete_subscription(subscription_id: str, db: Session = Depends(get_db)):
-    sub = _get_sub(db, subscription_id)
-    cancel_source_jobs(db, "subscription", sub.id)
-    cleanup_entity_refs(db, "subscription", sub.id)
+def delete_subscription(subscription_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    sub = _get_sub(db, subscription_id, ctx.user.id)
+    cancel_source_jobs(db, ctx.user.id, "subscription", sub.id)
+    cleanup_entity_refs(db, ctx.user.id, "subscription", sub.id)
     db.delete(sub)
     db.commit()
     return Response(status_code=204)
@@ -237,9 +249,10 @@ def delete_subscription(subscription_id: str, db: Session = Depends(get_db)):
 
 @router.post("/subscriptions/{subscription_id}/renew")
 def renew_subscription(
-    subscription_id: str, payload: RenewalRequest, db: Session = Depends(get_db)
+    subscription_id: str, payload: RenewalRequest, request: Request, db: Session = Depends(get_db)
 ):
-    sub = _get_sub(db, subscription_id, for_update=True)
+    ctx: AuthContext = get_ctx(request)
+    sub = _get_sub(db, subscription_id, ctx.user.id, for_update=True)
     if payload.expected_next_renewal_date != sub.next_renewal_date:
         raise conflict(
             "续费日已被更新，请刷新后重试",
@@ -256,7 +269,7 @@ def renew_subscription(
         note=payload.note,
     )
     sub.next_renewal_date = next_date
-    cancel_source_jobs(db, "subscription", sub.id)
+    cancel_source_jobs(db, ctx.user.id, "subscription", sub.id)
     db.add(renewal)
     db.commit()
     return {
@@ -268,11 +281,13 @@ def renew_subscription(
 @router.get("/subscriptions/{subscription_id}/renewals")
 def list_renewals(
     subscription_id: str,
+    request: Request,
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
-    sub = _get_sub(db, subscription_id)
+    ctx: AuthContext = get_ctx(request)
+    sub = _get_sub(db, subscription_id, ctx.user.id)
     offset, limit = _paginate_args(page, page_size)
     total = int(
         db.scalar(
@@ -297,6 +312,7 @@ def list_renewals(
 
 @router.get("/assets")
 def list_assets(
+    request: Request,
     status: str | None = None,
     category: str | None = None,
     q: str | None = Query(default=None, max_length=100),
@@ -308,12 +324,14 @@ def list_assets(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     if status and status not in ("in_use", "stored", "sold", "retired"):
         raise validation_error("状态取值不合法")
     stmt = select(Asset)
     count_stmt = select(func.count(Asset.id))
-    conds = []
+    conds = [Asset.user_id == user_id]
     if status:
         conds.append(Asset.status == status)
     if category:
@@ -337,11 +355,17 @@ def list_assets(
             raise validation_error("tag_id 不合法")
         conds.append(
             Asset.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "asset", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "asset",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "asset")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "asset"
+        )
         conds.append(Asset.id.in_(sub) if favorite else Asset.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -362,8 +386,8 @@ def list_assets(
     ).offset(offset).limit(limit)
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
-    tags_map = tags_for_entities(db, "asset", ids)
-    favs = favorite_ids(db, "asset", ids)
+    tags_map = tags_for_entities(db, user_id, "asset", ids)
+    favs = favorite_ids(db, user_id, "asset", ids)
     return page_result(
         [serialize_asset(db, r, tags=tags_map.get(r.id, []), fav=r.id in favs) for r in rows],
         total,
@@ -373,32 +397,35 @@ def list_assets(
 
 
 @router.post("/assets", status_code=201)
-def create_asset(payload: AssetCreate, db: Session = Depends(get_db)):
+def create_asset(payload: AssetCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
     data = payload.model_dump()
     if data.get("remind_days") is None:
-        data["remind_days"] = _default_remind_days(db)
-    item = Asset(**data)
+        data["remind_days"] = _default_remind_days(db, ctx.user.id)
+    item = Asset(user_id=ctx.user.id, **data)
     db.add(item)
     db.commit()
     return serialize_asset(db, item)
 
 
-def _get_asset(db: Session, asset_id: str) -> Asset:
+def _get_asset(db: Session, asset_id: str, user_id) -> Asset:
     uid = parse_uuid(asset_id)
-    item = db.get(Asset, uid) if uid else None
+    item = db.scalars(select(Asset).where(Asset.id == uid, Asset.user_id == user_id)).first() if uid else None
     if item is None:
         raise not_found("设备不存在")
     return item
 
 
 @router.get("/assets/{asset_id}")
-def get_asset(asset_id: str, db: Session = Depends(get_db)):
-    return serialize_asset(db, _get_asset(db, asset_id))
+def get_asset(asset_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    return serialize_asset(db, _get_asset(db, asset_id, ctx.user.id))
 
 
 @router.patch("/assets/{asset_id}")
-def update_asset(asset_id: str, payload: AssetUpdate, db: Session = Depends(get_db)):
-    item = _get_asset(db, asset_id)
+def update_asset(asset_id: str, payload: AssetUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = _get_asset(db, asset_id, ctx.user.id)
     data = payload.model_dump(exclude_unset=True)
     changed = False
     if "warranty_expires_on" in data and data["warranty_expires_on"] != item.warranty_expires_on:
@@ -410,16 +437,17 @@ def update_asset(asset_id: str, payload: AssetUpdate, db: Session = Depends(get_
     for k, v in data.items():
         setattr(item, k, v)
     if changed:
-        cancel_source_jobs(db, "asset", item.id)
+        cancel_source_jobs(db, ctx.user.id, "asset", item.id)
     db.commit()
     return serialize_asset(db, item)
 
 
 @router.delete("/assets/{asset_id}", status_code=204)
-def delete_asset(asset_id: str, db: Session = Depends(get_db)):
-    item = _get_asset(db, asset_id)
-    cancel_source_jobs(db, "asset", item.id)
-    cleanup_entity_refs(db, "asset", item.id)
+def delete_asset(asset_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = _get_asset(db, asset_id, ctx.user.id)
+    cancel_source_jobs(db, ctx.user.id, "asset", item.id)
+    cleanup_entity_refs(db, ctx.user.id, "asset", item.id)
     db.delete(item)
     db.commit()
     return Response(status_code=204)
@@ -430,6 +458,7 @@ def delete_asset(asset_id: str, db: Session = Depends(get_db)):
 
 @router.get("/documents")
 def list_documents(
+    request: Request,
     doc_type: str | None = None,
     q: str | None = Query(default=None, max_length=100),
     expiring_before: date | None = None,
@@ -440,12 +469,14 @@ def list_documents(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     if doc_type and doc_type not in ("passport", "id_card", "driver_license", "other"):
         raise validation_error("证件类型不合法")
     stmt = select(Document)
     count_stmt = select(func.count(Document.id))
-    conds = []
+    conds = [Document.user_id == user_id]
     if doc_type:
         conds.append(Document.doc_type == doc_type)
     if expiring_before:
@@ -465,11 +496,17 @@ def list_documents(
             raise validation_error("tag_id 不合法")
         conds.append(
             Document.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "document", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "document",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "document")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "document"
+        )
         conds.append(Document.id.in_(sub) if favorite else Document.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -489,8 +526,8 @@ def list_documents(
     ).offset(offset).limit(limit)
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
-    tags_map = tags_for_entities(db, "document", ids)
-    favs = favorite_ids(db, "document", ids)
+    tags_map = tags_for_entities(db, user_id, "document", ids)
+    favs = favorite_ids(db, user_id, "document", ids)
     return page_result(
         [serialize_document(db, r, tags=tags_map.get(r.id, []), fav=r.id in favs) for r in rows],
         total,
@@ -500,32 +537,35 @@ def list_documents(
 
 
 @router.post("/documents", status_code=201)
-def create_document(payload: DocumentCreate, db: Session = Depends(get_db)):
+def create_document(payload: DocumentCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
     data = payload.model_dump()
     if data.get("remind_days") is None:
-        data["remind_days"] = _default_remind_days(db)
-    item = Document(**data)
+        data["remind_days"] = _default_remind_days(db, ctx.user.id)
+    item = Document(user_id=ctx.user.id, **data)
     db.add(item)
     db.commit()
     return serialize_document(db, item)
 
 
-def _get_document(db: Session, doc_id: str) -> Document:
+def _get_document(db: Session, doc_id: str, user_id) -> Document:
     uid = parse_uuid(doc_id)
-    item = db.get(Document, uid) if uid else None
+    item = db.scalars(select(Document).where(Document.id == uid, Document.user_id == user_id)).first() if uid else None
     if item is None:
         raise not_found("证件不存在")
     return item
 
 
 @router.get("/documents/{document_id}")
-def get_document(document_id: str, db: Session = Depends(get_db)):
-    return serialize_document(db, _get_document(db, document_id))
+def get_document(document_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    return serialize_document(db, _get_document(db, document_id, ctx.user.id))
 
 
 @router.patch("/documents/{document_id}")
-def update_document(document_id: str, payload: DocumentUpdate, db: Session = Depends(get_db)):
-    item = _get_document(db, document_id)
+def update_document(document_id: str, payload: DocumentUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = _get_document(db, document_id, ctx.user.id)
     data = payload.model_dump(exclude_unset=True)
     changed = False
     if "expires_on" in data and data["expires_on"] != item.expires_on:
@@ -537,16 +577,17 @@ def update_document(document_id: str, payload: DocumentUpdate, db: Session = Dep
     for k, v in data.items():
         setattr(item, k, v)
     if changed:
-        cancel_source_jobs(db, "document", item.id)
+        cancel_source_jobs(db, ctx.user.id, "document", item.id)
     db.commit()
     return serialize_document(db, item)
 
 
 @router.delete("/documents/{document_id}", status_code=204)
-def delete_document(document_id: str, db: Session = Depends(get_db)):
-    item = _get_document(db, document_id)
-    cancel_source_jobs(db, "document", item.id)
-    cleanup_entity_refs(db, "document", item.id)
+def delete_document(document_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = _get_document(db, document_id, ctx.user.id)
+    cancel_source_jobs(db, ctx.user.id, "document", item.id)
+    cleanup_entity_refs(db, ctx.user.id, "document", item.id)
     db.delete(item)
     db.commit()
     return Response(status_code=204)
@@ -564,6 +605,7 @@ DOC_TYPE_LABELS = {
 
 @router.get("/insurance-policies")
 def list_insurance(
+    request: Request,
     q: str | None = Query(default=None, max_length=100),
     expiring_before: date | None = None,
     tag_id: str | None = None,
@@ -573,10 +615,12 @@ def list_insurance(
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
+    ctx: AuthContext = get_ctx(request)
+    user_id = ctx.user.id
     offset, limit = _paginate_args(page, page_size)
     stmt = select(InsurancePolicy)
     count_stmt = select(func.count(InsurancePolicy.id))
-    conds = []
+    conds = [InsurancePolicy.user_id == user_id]
     if expiring_before:
         conds.append(InsurancePolicy.expires_on <= expiring_before)
     if q and q.strip():
@@ -594,11 +638,17 @@ def list_insurance(
             raise validation_error("tag_id 不合法")
         conds.append(
             InsurancePolicy.id.in_(
-                select(Tagging.entity_id).where(Tagging.entity_type == "insurance", Tagging.tag_id == tid)
+                select(Tagging.entity_id).where(
+                    Tagging.user_id == user_id,
+                    Tagging.entity_type == "insurance",
+                    Tagging.tag_id == tid,
+                )
             )
         )
     if favorite is not None:
-        sub = select(Favorite.entity_id).where(Favorite.entity_type == "insurance")
+        sub = select(Favorite.entity_id).where(
+            Favorite.user_id == user_id, Favorite.entity_type == "insurance"
+        )
         conds.append(InsurancePolicy.id.in_(sub) if favorite else InsurancePolicy.id.not_in(sub))
     for c in conds:
         stmt = stmt.where(c)
@@ -618,8 +668,8 @@ def list_insurance(
     ).offset(offset).limit(limit)
     rows = db.scalars(stmt).all()
     ids = [r.id for r in rows]
-    tags_map = tags_for_entities(db, "insurance", ids)
-    favs = favorite_ids(db, "insurance", ids)
+    tags_map = tags_for_entities(db, user_id, "insurance", ids)
+    favs = favorite_ids(db, user_id, "insurance", ids)
     return page_result(
         [serialize_insurance(db, r, tags=tags_map.get(r.id, []), fav=r.id in favs) for r in rows],
         total,
@@ -629,32 +679,35 @@ def list_insurance(
 
 
 @router.post("/insurance-policies", status_code=201)
-def create_insurance(payload: InsuranceCreate, db: Session = Depends(get_db)):
+def create_insurance(payload: InsuranceCreate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
     data = payload.model_dump()
     if data.get("remind_days") is None:
-        data["remind_days"] = _default_remind_days(db)
-    item = InsurancePolicy(**data)
+        data["remind_days"] = _default_remind_days(db, ctx.user.id)
+    item = InsurancePolicy(user_id=ctx.user.id, **data)
     db.add(item)
     db.commit()
     return serialize_insurance(db, item)
 
 
-def _get_insurance(db: Session, policy_id: str) -> InsurancePolicy:
+def _get_insurance(db: Session, policy_id: str, user_id) -> InsurancePolicy:
     uid = parse_uuid(policy_id)
-    item = db.get(InsurancePolicy, uid) if uid else None
+    item = db.scalars(select(InsurancePolicy).where(InsurancePolicy.id == uid, InsurancePolicy.user_id == user_id)).first() if uid else None
     if item is None:
         raise not_found("保险不存在")
     return item
 
 
 @router.get("/insurance-policies/{policy_id}")
-def get_insurance(policy_id: str, db: Session = Depends(get_db)):
-    return serialize_insurance(db, _get_insurance(db, policy_id))
+def get_insurance(policy_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    return serialize_insurance(db, _get_insurance(db, policy_id, ctx.user.id))
 
 
 @router.patch("/insurance-policies/{policy_id}")
-def update_insurance(policy_id: str, payload: InsuranceUpdate, db: Session = Depends(get_db)):
-    item = _get_insurance(db, policy_id)
+def update_insurance(policy_id: str, payload: InsuranceUpdate, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = _get_insurance(db, policy_id, ctx.user.id)
     data = payload.model_dump(exclude_unset=True)
     changed = False
     if "expires_on" in data and data["expires_on"] != item.expires_on:
@@ -666,16 +719,17 @@ def update_insurance(policy_id: str, payload: InsuranceUpdate, db: Session = Dep
     for k, v in data.items():
         setattr(item, k, v)
     if changed:
-        cancel_source_jobs(db, "insurance", item.id)
+        cancel_source_jobs(db, ctx.user.id, "insurance", item.id)
     db.commit()
     return serialize_insurance(db, item)
 
 
 @router.delete("/insurance-policies/{policy_id}", status_code=204)
-def delete_insurance(policy_id: str, db: Session = Depends(get_db)):
-    item = _get_insurance(db, policy_id)
-    cancel_source_jobs(db, "insurance", item.id)
-    cleanup_entity_refs(db, "insurance", item.id)
+def delete_insurance(policy_id: str, request: Request, db: Session = Depends(get_db)):
+    ctx: AuthContext = get_ctx(request)
+    item = _get_insurance(db, policy_id, ctx.user.id)
+    cancel_source_jobs(db, ctx.user.id, "insurance", item.id)
+    cleanup_entity_refs(db, ctx.user.id, "insurance", item.id)
     db.delete(item)
     db.commit()
     return Response(status_code=204)

@@ -45,7 +45,7 @@ def dashboard(
     horizon = today + timedelta(days=days)
 
     def count(model, *conds):
-        stmt = select(func.count(model.id))
+        stmt = select(func.count(model.id)).where(model.user_id == ctx.user.id)
         for c in conds:
             stmt = stmt.where(c)
         return int(db.scalar(stmt) or 0)
@@ -58,17 +58,17 @@ def dashboard(
         "assets": count(Asset),
         "documents": count(Document),
         "insurance_policies": count(InsurancePolicy),
-        "vault_items": count(VaultItem, VaultItem.user_id == ctx.user.id),
+        "vault_items": count(VaultItem),
         "open_todos": count(Todo, Todo.status == "open"),
-        "unread_notifications": count(
-            Notification, Notification.user_id == ctx.user.id, Notification.read_at.is_(None)
-        ),
+        "unread_notifications": count(Notification, Notification.read_at.is_(None)),
     }
 
     upcoming: list[dict] = []
     for s in db.scalars(
         select(Subscription).where(
-            Subscription.status == "active", Subscription.next_renewal_date <= horizon
+            Subscription.user_id == ctx.user.id,
+            Subscription.status == "active",
+            Subscription.next_renewal_date <= horizon,
         )
     ).all():
         d = s.next_renewal_date
@@ -84,6 +84,7 @@ def dashboard(
         )
     for a in db.scalars(
         select(Asset).where(
+            Asset.user_id == ctx.user.id,
             Asset.status.in_(["in_use", "stored"]),
             Asset.warranty_expires_on.is_not(None),
             Asset.warranty_expires_on <= horizon,
@@ -101,7 +102,11 @@ def dashboard(
             }
         )
     for doc in db.scalars(
-        select(Document).where(Document.expires_on.is_not(None), Document.expires_on <= horizon)
+        select(Document).where(
+            Document.user_id == ctx.user.id,
+            Document.expires_on.is_not(None),
+            Document.expires_on <= horizon,
+        )
     ).all():
         d = doc.expires_on
         upcoming.append(
@@ -116,7 +121,9 @@ def dashboard(
         )
     for pol in db.scalars(
         select(InsurancePolicy).where(
-            InsurancePolicy.expires_on.is_not(None), InsurancePolicy.expires_on <= horizon
+            InsurancePolicy.user_id == ctx.user.id,
+            InsurancePolicy.expires_on.is_not(None),
+            InsurancePolicy.expires_on <= horizon,
         )
     ).all():
         d = pol.expires_on
@@ -131,7 +138,11 @@ def dashboard(
             }
         )
     for todo in db.scalars(
-        select(Todo).where(Todo.status == "open", Todo.due_at.is_not(None))
+        select(Todo).where(
+            Todo.user_id == ctx.user.id,
+            Todo.status == "open",
+            Todo.due_at.is_not(None),
+        )
     ).all():
         due = ensure_aware(todo.due_at).date()
         if due <= horizon:
@@ -150,7 +161,10 @@ def dashboard(
 
     recent: list[dict] = []
     for p in db.scalars(
-        select(Purchase).order_by(Purchase.created_at.desc()).limit(5)
+        select(Purchase)
+        .where(Purchase.user_id == ctx.user.id)
+        .order_by(Purchase.created_at.desc())
+        .limit(5)
     ).all():
         recent.append(
             {

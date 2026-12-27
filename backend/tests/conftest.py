@@ -149,3 +149,27 @@ def login_user(client):
     client.headers.update({"X-CSRF-Token": data["csrf_token"]})
     client.auth_data = data
     return client
+
+
+DEFAULT_USER_PASSWORD = "user-correct-horse-battery"
+
+
+def new_client(app):
+    from fastapi.testclient import TestClient
+
+    return TestClient(app, base_url="https://testserver")
+
+
+def register_user(app, email: str, password: str = DEFAULT_USER_PASSWORD):
+    client = new_client(app)
+    r = client.post("/api/v1/auth/register", json={"email": email, "password": password})
+    assert r.status_code == 201, r.text
+    r = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["mfa_required"] is False, data
+    client.headers.update({"X-CSRF-Token": data["csrf_token"]})
+    client.auth_data = data
+    client.test_email = email
+    client.test_password = password
+    return client

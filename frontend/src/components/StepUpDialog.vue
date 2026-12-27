@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/api/http'
@@ -15,23 +15,24 @@ const password = ref('')
 const code = ref('')
 const loading = ref(false)
 const error = ref('')
+const requiresTotp = computed(() => auth.user?.totp_enabled !== false)
 
 async function submit() {
   error.value = ''
-  if (!password.value || !/^\d{6}$/.test(code.value)) {
+  if (!password.value) {
+    error.value = '请输入当前密码'
+    return
+  }
+  if (requiresTotp.value && !/^\d{6}$/.test(code.value)) {
     error.value = '请输入当前密码和 6 位动态码'
     return
   }
   loading.value = true
   try {
-    await auth.stepUp(password.value, code.value)
-    const pw = password.value
-    const cd = code.value
+    await auth.stepUp(password.value, requiresTotp.value ? code.value : undefined)
     password.value = ''
     code.value = ''
-    void pw
-    void cd
-    ElMessage.success('验证成功，5 分钟内有效')
+    ElMessage.success(requiresTotp.value ? '验证成功，5 分钟内有效' : '当前密码验证成功，5 分钟内有效')
     emit('success')
     emit('update:modelValue', false)
   } catch (err) {
@@ -57,7 +58,12 @@ function close() {
     :close-on-click-modal="false"
     @update:model-value="(v: boolean) => { if (!v) close() }"
   >
-    <el-alert type="info" :closable="false" show-icon title="需要再次输入当前密码与动态码，授权 5 分钟内有效。" />
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      :title="requiresTotp ? '需要再次输入当前密码与动态码，授权 5 分钟内有效。' : '需要再次输入当前密码，授权 5 分钟内有效。'"
+    />
     <el-form label-position="top" class="step-up-form" @submit.prevent="submit">
       <el-form-item label="当前密码">
         <el-input
@@ -69,7 +75,7 @@ function close() {
           @keyup.enter="submit"
         />
       </el-form-item>
-      <el-form-item label="动态码（6 位）">
+      <el-form-item v-if="requiresTotp" label="动态码（6 位）">
         <el-input
           v-model="code"
           maxlength="6"

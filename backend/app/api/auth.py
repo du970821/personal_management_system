@@ -3,7 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Request, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -14,15 +15,29 @@ from ..deps import (
     SESSION_COOKIE,
     AuthContext,
     client_ip,
+    enforce_rate_limit,
     ensure_aware,
     get_ctx,
-    unauthenticated,
 )
 from ..errors import APIError, VaultDecryptFailed, VaultKeyUnavailable
-from ..models import LoginAttempt, MfaChallenge, Session as SessionModel, User, UserSettings
-from ..schemas import LoginRequest, StepUpRequest, TotpVerifyRequest
+from ..models import (
+    AuditEvent,
+    LoginAttempt,
+    MfaChallenge,
+    RegistrationAttempt,
+    Session as SessionModel,
+    User,
+    UserSettings,
+)
+from ..schemas import (
+    ChangePasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+    StepUpRequest,
+    TotpVerifyRequest,
+)
 from ..security.crypto import VaultCrypto
-from ..security.passwords import verify_dummy, verify_password
+from ..security.passwords import hash_password, verify_dummy, verify_password
 from ..security.tokens import constant_time_equal, new_token, token_hmac
 from ..security.totp import verify_code
 from ..serializers import audit, iso, user_agent
@@ -64,6 +79,43 @@ def _check_login_rate_limit(db: Session, email_lower: str, ip: str) -> None:
     ip_rows = db.scalars(base.where(LoginAttempt.ip == ip).order_by(LoginAttempt.created_at.asc())).all()
     if len(ip_rows) >= settings.auth_max_failures_per_ip:
         raise _rate_limit_response(ip_rows[0].created_at, window)
+
+
+def _retry_seconds(oldest: datetime, window_seconds: int) -> int:
+    now = utcnow()
+    return max(1, int((ensure_aware(oldest) + timedelta(seconds=window_seconds) - now).total_seconds()))
+
+
+def _check_registration_rate_limit(db: Session, email_lower: str, ip: str) -> None:
+    settings = get_settings()
+    window = max(1, settings.register_window_minutes) * 60
+    since = utcnow() - timedelta(seconds=window)
+    email_rows = db.scalars(
+        select(RegistrationAttempt.created_at)
+        .where(
+            RegistrationAttempt.email_lower == email_lower,
+            RegistrationAttempt.ip == ip,
+            RegistrationAttempt.created_at >= since,
+        )
+        .order_by(RegistrationAttempt.created_at.asc())
+    ).all()
+    ip_rows = db.scalars(
+        select(RegistrationAttempt.created_at)
+        .where(RegistrationAttempt.ip == ip, RegistrationAttempt.created_at >= since)
+        .order_by(RegistrationAttempt.created_at.asc())
+    ).all()
+    retry_values: list[int] = []
+    if len(email_rows) >= settings.register_max_attempts_per_email:
+        retry_values.append(_retry_seconds(email_rows[0], window))
+    if len(ip_rows) >= settings.register_max_attempts_per_ip:
+        retry_values.append(_retry_seconds(ip_rows[0], window))
+    if retry_values:
+        raise APIError(
+            429,
+            "RATE_LIMITED",
+            "尝试过于频繁，请稍后再试",
+            headers={"Retry-After": str(max(retry_values))},
+        )
 
 
 def _user_public(db: Session, user: User) -> dict:
@@ -126,6 +178,84 @@ def _clear_mfa_cookie(response: Response) -> None:
     )
 
 
+def _issue_session(db: Session, request: Request, user: User) -> tuple[SessionModel, str, str, timedelta]:
+    settings = get_settings()
+    now = utcnow()
+    session_token = new_token(32)
+    csrf_token = new_token(32)
+    absolute = timedelta(hours=settings.session_absolute_hours)
+    session = SessionModel(
+        user_id=user.id,
+        token_hash=token_hmac(settings.app_secret_key, session_token),
+        csrf_hash=token_hmac(settings.app_secret_key, csrf_token),
+        expires_at=now + absolute,
+        last_seen_at=now,
+        ip=client_ip(request),
+        user_agent=user_agent(request),
+    )
+    db.add(session)
+    db.flush()
+    audit(db, "login_success", user_id=user.id, session_id=session.id, request=request)
+    return session, session_token, csrf_token, absolute
+
+
+@router.post("/register", status_code=201)
+def register(payload: RegisterRequest, request: Request, response: Response, db: Session = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    email_lower = payload.email
+    ip = client_ip(request)
+    _check_registration_rate_limit(db, email_lower, ip)
+    existing = db.scalars(select(User).where(func.lower(User.email) == email_lower)).first()
+    if existing is not None:
+        db.add(RegistrationAttempt(email_lower=email_lower, ip=ip, success=False))
+        audit(
+            db,
+            "register_failed",
+            user_id=None,
+            request=request,
+            metadata={"reason": "email_exists", "email_domain": email_lower.split("@")[-1]},
+        )
+        db.commit()
+        raise APIError(409, "EMAIL_ALREADY_REGISTERED", "该邮箱已注册")
+    user = User(email=email_lower, password_hash=hash_password(payload.password), totp_enabled=False)
+    db.add(user)
+    try:
+        db.flush()
+        db.add(
+            UserSettings(
+                user_id=user.id,
+                timezone="Asia/Shanghai",
+                notification_email=email_lower,
+                email_enabled=False,
+                feishu_enabled=False,
+                webhook_enabled=False,
+                default_remind_days=[7, 1, 0],
+            )
+        )
+        db.add(RegistrationAttempt(email_lower=email_lower, ip=ip, success=True))
+        audit(
+            db,
+            "register",
+            user_id=user.id,
+            request=request,
+            metadata={"email_domain": email_lower.split("@")[-1]},
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        db.add(RegistrationAttempt(email_lower=email_lower, ip=ip, success=False))
+        audit(
+            db,
+            "register_failed",
+            user_id=None,
+            request=request,
+            metadata={"reason": "email_exists", "email_domain": email_lower.split("@")[-1]},
+        )
+        db.commit()
+        raise APIError(409, "EMAIL_ALREADY_REGISTERED", "该邮箱已注册")
+    return {"user": _user_public(db, user)}
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     settings = get_settings()
@@ -148,7 +278,16 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
         )
         db.commit()
         raise APIError(401, "INVALID_CREDENTIALS", "邮箱或密码不正确")
-    if not user or not user.totp_enabled or not user.totp_ciphertext:
+    if user is None:
+        raise APIError(401, "INVALID_CREDENTIALS", "邮箱或密码不正确")
+    if not user.totp_enabled:
+        db.add(LoginAttempt(email_lower=email_lower, ip=ip, success=True))
+        session, session_token, csrf_token, absolute = _issue_session(db, request, user)
+        db.commit()
+        _set_auth_cookies(response, session_token, csrf_token, int(absolute.total_seconds()))
+        _clear_mfa_cookie(response)
+        return {"mfa_required": False, **_auth_session_payload(db, user, session, csrf_token)}
+    if not user.totp_ciphertext or not user.totp_nonce or user.totp_key_version is None:
         db.add(LoginAttempt(email_lower=email_lower, ip=ip, success=True))
         db.commit()
         raise APIError(403, "MFA_NOT_ENROLLED", "尚未绑定动态码，请联系运维重置")
@@ -179,8 +318,6 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
 
 def _totp_failure_limited(db: Session, user_id, window_seconds: int, limit: int) -> None:
     since = utcnow() - timedelta(seconds=window_seconds)
-    from ..models import AuditEvent
-
     rows = db.scalars(
         select(AuditEvent.created_at)
         .where(
@@ -243,22 +380,7 @@ def totp_verify(payload: TotpVerifyRequest, request: Request, response: Response
     challenge.consumed_at = now
     user.totp_last_used_step = matched_step
     user.updated_at = now
-
-    session_token = new_token(32)
-    csrf_token = new_token(32)
-    absolute = timedelta(hours=settings.session_absolute_hours)
-    session = SessionModel(
-        user_id=user.id,
-        token_hash=token_hmac(settings.app_secret_key, session_token),
-        csrf_hash=token_hmac(settings.app_secret_key, csrf_token),
-        expires_at=now + absolute,
-        last_seen_at=now,
-        ip=client_ip(request),
-        user_agent=user_agent(request),
-    )
-    db.add(session)
-    db.flush()
-    audit(db, "login_success", user_id=user.id, session_id=session.id, request=request)
+    session, session_token, csrf_token, absolute = _issue_session(db, request, user)
     db.commit()
     _set_auth_cookies(response, session_token, csrf_token, int(absolute.total_seconds()))
     _clear_mfa_cookie(response)
@@ -288,6 +410,67 @@ def me(request: Request, response: Response, db: Session = Depends(get_db)):
     return _auth_session_payload(db, ctx.user, ctx.session, csrf_token)
 
 
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    response.headers["Cache-Control"] = "no-store"
+    ctx: AuthContext = get_ctx(request)
+    enforce_rate_limit(
+        db,
+        action="change_password_failed",
+        user_id=ctx.user.id,
+        limit=settings.change_password_max_failures,
+        window_seconds=max(1, settings.change_password_window_minutes) * 60,
+        message="当前密码尝试过于频繁，请稍后再试",
+    )
+    if not verify_password(ctx.user.password_hash, payload.current_password):
+        audit(
+            db,
+            "change_password_failed",
+            user_id=ctx.user.id,
+            session_id=ctx.session.id,
+            request=request,
+            metadata={"reason": "invalid_current_password"},
+        )
+        db.commit()
+        raise APIError(400, "INVALID_CURRENT_PASSWORD", "当前密码不正确")
+    if verify_password(ctx.user.password_hash, payload.new_password):
+        raise APIError(400, "PASSWORD_UNCHANGED", "新密码不能与当前密码相同")
+    now = utcnow()
+    ctx.user.password_hash = hash_password(payload.new_password)
+    ctx.user.updated_at = now
+    revoked = db.execute(
+        update(SessionModel)
+        .where(
+            SessionModel.user_id == ctx.user.id,
+            SessionModel.id != ctx.session.id,
+            SessionModel.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    ).rowcount
+    ctx.session.step_up_until = None
+    db.execute(
+        update(MfaChallenge)
+        .where(MfaChallenge.user_id == ctx.user.id, MfaChallenge.consumed_at.is_(None))
+        .values(consumed_at=now)
+    )
+    audit(
+        db,
+        "password_changed",
+        user_id=ctx.user.id,
+        session_id=ctx.session.id,
+        request=request,
+        metadata={"revoked_sessions": int(revoked or 0)},
+    )
+    db.commit()
+    return {"changed": True, "revoked_other_sessions": int(revoked or 0)}
+
+
 @router.post("/step-up")
 def step_up(payload: StepUpRequest, request: Request, response: Response, db: Session = Depends(get_db)):
     settings = get_settings()
@@ -295,8 +478,6 @@ def step_up(payload: StepUpRequest, request: Request, response: Response, db: Se
     ctx: AuthContext = get_ctx(request)
     now = utcnow()
     since = now - timedelta(seconds=300)
-    from ..models import AuditEvent
-
     failures = db.scalars(
         select(AuditEvent.created_at)
         .where(
@@ -310,7 +491,15 @@ def step_up(payload: StepUpRequest, request: Request, response: Response, db: Se
         raise _rate_limit_response(ensure_aware(failures[0]), 300)
     password_ok = verify_password(ctx.user.password_hash, payload.password)
     code_ok = False
-    if password_ok and ctx.user.totp_ciphertext and ctx.user.totp_nonce and ctx.user.totp_key_version:
+    if password_ok and not ctx.user.totp_enabled:
+        code_ok = True
+    elif (
+        password_ok
+        and payload.code is not None
+        and ctx.user.totp_ciphertext
+        and ctx.user.totp_nonce
+        and ctx.user.totp_key_version
+    ):
         try:
             secret = VaultCrypto.from_settings(settings).decrypt_totp(
                 user_id=str(ctx.user.id),

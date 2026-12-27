@@ -182,7 +182,11 @@ def generate_jobs(db: Session, settings: Settings, now: datetime | None = None) 
                 }
             )
 
-        subs = db.scalars(select(Subscription).where(Subscription.status == "active")).all()
+        subs = db.scalars(
+            select(Subscription).where(
+                Subscription.user_id == us.user_id, Subscription.status == "active"
+            )
+        ).all()
         for sub in subs:
             if not sub.reminders_enabled or sub.next_renewal_date is None:
                 continue
@@ -211,7 +215,11 @@ def generate_jobs(db: Session, settings: Settings, now: datetime | None = None) 
                     f"subscription:{sub.id}:{due.isoformat()}:{lead}:{ch}",
                 )
 
-        assets = db.scalars(select(Asset).where(Asset.reminders_enabled.is_(True))).all()
+        assets = db.scalars(
+            select(Asset).where(
+                Asset.user_id == us.user_id, Asset.reminders_enabled.is_(True)
+            )
+        ).all()
         for a in assets:
             if a.warranty_expires_on is None:
                 continue
@@ -233,7 +241,11 @@ def generate_jobs(db: Session, settings: Settings, now: datetime | None = None) 
             for ch in chans:
                 add_job("asset", a.id, cand, ch, f"asset:{a.id}:{due.isoformat()}:{lead}:{ch}")
 
-        docs = db.scalars(select(Document).where(Document.reminders_enabled.is_(True))).all()
+        docs = db.scalars(
+            select(Document).where(
+                Document.user_id == us.user_id, Document.reminders_enabled.is_(True)
+            )
+        ).all()
         for d in docs:
             if d.expires_on is None:
                 continue
@@ -255,7 +267,12 @@ def generate_jobs(db: Session, settings: Settings, now: datetime | None = None) 
             for ch in chans:
                 add_job("document", d.id, cand, ch, f"document:{d.id}:{due.isoformat()}:{lead}:{ch}")
 
-        policies = db.scalars(select(InsurancePolicy).where(InsurancePolicy.reminders_enabled.is_(True))).all()
+        policies = db.scalars(
+            select(InsurancePolicy).where(
+                InsurancePolicy.user_id == us.user_id,
+                InsurancePolicy.reminders_enabled.is_(True),
+            )
+        ).all()
         for p in policies:
             if p.expires_on is None:
                 continue
@@ -279,7 +296,9 @@ def generate_jobs(db: Session, settings: Settings, now: datetime | None = None) 
                     "insurance", p.id, cand, ch, f"insurance:{p.id}:{due.isoformat()}:{lead}:{ch}"
                 )
 
-        todos = db.scalars(select(Todo).where(Todo.status == "open")).all()
+        todos = db.scalars(
+            select(Todo).where(Todo.user_id == us.user_id, Todo.status == "open")
+        ).all()
         for t in todos:
             if t.remind_at is None:
                 continue
@@ -314,7 +333,7 @@ def generate_jobs(db: Session, settings: Settings, now: datetime | None = None) 
             insert_stmt = pg_insert(ReminderJob).values(jobs)
             stmt = (
                 insert_stmt.on_conflict_do_update(
-                    index_elements=["dedupe_key"],
+                    index_elements=["user_id", "dedupe_key"],
                     set_={
                         "title": insert_stmt.excluded.title,
                         "body": insert_stmt.excluded.body,

@@ -4,11 +4,12 @@ import argparse
 import sys
 from datetime import datetime, timezone
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from ..config import ConfigError, get_settings
 from ..db import get_session_factory
-from ..models import Session as SessionModel, User
+from ..models import MfaChallenge, Session as SessionModel, User
+from ..schemas import validate_password_policy
 from ..security.crypto import VaultCrypto
 from ..security.passwords import hash_password
 from ..security.totp import generate_secret
@@ -28,9 +29,10 @@ def main(argv: list[str] | None = None) -> int:
         if not email:
             raise ScriptError("缺少目标邮箱（--email 或 ADMIN_EMAIL）")
         with get_session_factory()() as db:
-            user = db.scalars(select(User).where(User.email.ilike(email))).first()
+            user = db.scalars(select(User).where(func.lower(User.email) == email)).first()
             if user is None:
                 raise ScriptError("用户不存在")
+            now = datetime.now(timezone.utc)
             if not args.reset_password:
                 secret = generate_secret()
                 crypto = VaultCrypto.from_settings(settings)
@@ -42,12 +44,18 @@ def main(argv: list[str] | None = None) -> int:
                 user.totp_key_version = version
                 user.totp_enabled = True
                 user.totp_last_used_step = None
+                user.updated_at = now
                 paths = write_totp_files(user.email, secret, settings.totp_issuer)
                 revoked = db.execute(
                     update(SessionModel)
                     .where(SessionModel.user_id == user.id, SessionModel.revoked_at.is_(None))
-                    .values(revoked_at=datetime.now(timezone.utc))
+                    .values(revoked_at=now)
                 ).rowcount
+                db.execute(
+                    update(MfaChallenge)
+                    .where(MfaChallenge.user_id == user.id, MfaChallenge.consumed_at.is_(None))
+                    .values(consumed_at=now)
+                )
                 audit(db, "reset_totp", user_id=user.id, metadata={"revoked_sessions": int(revoked or 0)})
                 db.commit()
                 print(f"totp reset; revoked sessions: {int(revoked or 0)}")
@@ -55,14 +63,22 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"totp_qr_file: {paths[1]}")
             else:
                 password = settings.admin_password
-                if not password or "change-me" in password.lower() or len(password) < 12:
-                    raise ScriptError("ADMIN_PASSWORD 缺失、为占位符或长度不足 12 位")
+                try:
+                    password = validate_password_policy(password)
+                except ValueError as exc:
+                    raise ScriptError(f"ADMIN_PASSWORD 不合规：{exc}") from exc
                 user.password_hash = hash_password(password)
+                user.updated_at = now
                 revoked = db.execute(
                     update(SessionModel)
                     .where(SessionModel.user_id == user.id, SessionModel.revoked_at.is_(None))
-                    .values(revoked_at=datetime.now(timezone.utc))
+                    .values(revoked_at=now)
                 ).rowcount
+                db.execute(
+                    update(MfaChallenge)
+                    .where(MfaChallenge.user_id == user.id, MfaChallenge.consumed_at.is_(None))
+                    .values(consumed_at=now)
+                )
                 audit(db, "reset_password", user_id=user.id, metadata={"revoked_sessions": int(revoked or 0)})
                 db.commit()
                 print(f"password reset; revoked sessions: {int(revoked or 0)}")

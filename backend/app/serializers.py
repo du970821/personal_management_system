@@ -101,8 +101,25 @@ def audit(
     )
 
 
-def get_single_user(db: Session) -> User | None:
-    return db.scalars(select(User).order_by(User.created_at).limit(1)).first()
+def get_owned(
+    db: Session,
+    model,
+    raw_id: Any,
+    user_id: uuid.UUID,
+    *,
+    for_update: bool = False,
+    message: str = "资源不存在",
+):
+    uid = parse_uuid(raw_id)
+    if uid is None:
+        raise not_found(message)
+    stmt = select(model).where(model.id == uid, model.user_id == user_id)
+    if for_update:
+        stmt = stmt.with_for_update()
+    obj = db.scalars(stmt).first()
+    if obj is None:
+        raise not_found(message)
+    return obj
 
 
 def get_or_create_settings(db: Session, user: User) -> UserSettings:
@@ -133,7 +150,7 @@ def serialize_tag(tag: Tag) -> dict[str, Any]:
 
 
 def tags_for_entities(
-    db: Session, entity_type: str, entity_ids: list[uuid.UUID]
+    db: Session, user_id: uuid.UUID, entity_type: str, entity_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, list[dict[str, Any]]]:
     result: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
     if not entity_ids:
@@ -141,7 +158,12 @@ def tags_for_entities(
     rows = db.execute(
         select(Tagging.entity_id, Tag)
         .join(Tag, Tag.id == Tagging.tag_id)
-        .where(Tagging.entity_type == entity_type, Tagging.entity_id.in_(entity_ids))
+        .where(
+            Tagging.user_id == user_id,
+            Tag.user_id == user_id,
+            Tagging.entity_type == entity_type,
+            Tagging.entity_id.in_(entity_ids),
+        )
         .order_by(Tag.name)
     ).all()
     for entity_id, tag in rows:
@@ -149,63 +171,72 @@ def tags_for_entities(
     return result
 
 
-def favorite_ids(db: Session, entity_type: str, entity_ids: list[uuid.UUID]) -> set[uuid.UUID]:
+def favorite_ids(db: Session, user_id: uuid.UUID, entity_type: str, entity_ids: list[uuid.UUID]) -> set[uuid.UUID]:
     if not entity_ids:
         return set()
     rows = db.scalars(
         select(Favorite.entity_id).where(
-            Favorite.entity_type == entity_type, Favorite.entity_id.in_(entity_ids)
+            Favorite.user_id == user_id,
+            Favorite.entity_type == entity_type,
+            Favorite.entity_id.in_(entity_ids),
         )
     ).all()
     return set(rows)
 
 
-def entity_tags(db: Session, entity_type: str, entity_id: uuid.UUID) -> list[dict[str, Any]]:
-    return tags_for_entities(db, entity_type, [entity_id]).get(entity_id, [])
+def entity_tags(db: Session, user_id: uuid.UUID, entity_type: str, entity_id: uuid.UUID) -> list[dict[str, Any]]:
+    return tags_for_entities(db, user_id, entity_type, [entity_id]).get(entity_id, [])
 
 
-def is_favorite(db: Session, entity_type: str, entity_id: uuid.UUID) -> bool:
+def is_favorite(db: Session, user_id: uuid.UUID, entity_type: str, entity_id: uuid.UUID) -> bool:
     return (
         db.scalars(
             select(Favorite.entity_id).where(
-                Favorite.entity_type == entity_type, Favorite.entity_id == entity_id
+                Favorite.user_id == user_id,
+                Favorite.entity_type == entity_type,
+                Favorite.entity_id == entity_id,
             )
         ).first()
         is not None
     )
 
 
-def ensure_entity(db: Session, entity_type: str, entity_id: uuid.UUID | str) -> Any:
+def ensure_entity(db: Session, user_id: uuid.UUID, entity_type: str, entity_id: uuid.UUID | str) -> Any:
     model = ENTITY_MODEL_MAP.get(entity_type)
     uid = parse_uuid(entity_id)
     if model is None or uid is None:
         raise not_found("实体不存在")
-    obj = db.get(model, uid)
+    obj = db.scalars(select(model).where(model.id == uid, model.user_id == user_id)).first()
     if obj is None:
         raise not_found("实体不存在")
     return obj
 
 
-def exists_entity(db: Session, entity_type: str, entity_id: uuid.UUID) -> bool:
+def exists_entity(db: Session, user_id: uuid.UUID, entity_type: str, entity_id: uuid.UUID) -> bool:
     model = ENTITY_MODEL_MAP.get(entity_type)
     if model is None:
         return False
-    return db.get(model, entity_id) is not None
+    return db.scalars(select(model.id).where(model.id == entity_id, model.user_id == user_id)).first() is not None
 
 
-def cleanup_entity_refs(db: Session, entity_type: str, entity_id: uuid.UUID) -> None:
+def cleanup_entity_refs(db: Session, user_id: uuid.UUID, entity_type: str, entity_id: uuid.UUID) -> None:
     db.query(Tagging).filter(
-        Tagging.entity_type == entity_type, Tagging.entity_id == entity_id
+        Tagging.user_id == user_id,
+        Tagging.entity_type == entity_type,
+        Tagging.entity_id == entity_id,
     ).delete(synchronize_session=False)
     db.query(Favorite).filter(
-        Favorite.entity_type == entity_type, Favorite.entity_id == entity_id
+        Favorite.user_id == user_id,
+        Favorite.entity_type == entity_type,
+        Favorite.entity_id == entity_id,
     ).delete(synchronize_session=False)
 
 
-def cancel_source_jobs(db: Session, source_type: str, source_id: uuid.UUID) -> None:
+def cancel_source_jobs(db: Session, user_id: uuid.UUID, source_type: str, source_id: uuid.UUID) -> None:
     db.execute(
         update(ReminderJob)
         .where(
+            ReminderJob.user_id == user_id,
             ReminderJob.source_type == source_type,
             ReminderJob.source_id == source_id,
             ReminderJob.status.in_(["pending", "failed"]),
@@ -265,8 +296,8 @@ def serialize_brand(
         "currency": brand.currency,
         "stores": [serialize_store(s) for s in stores],
         "size_profiles": [serialize_size(s) for s in sizes],
-        "tags": tags if tags is not None else entity_tags(db, "brand", brand.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "brand", brand.id),
+        "tags": tags if tags is not None else entity_tags(db, brand.user_id, "brand", brand.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, brand.user_id, "brand", brand.id),
         "created_at": iso(brand.created_at),
         "updated_at": iso(brand.updated_at),
     }
@@ -281,7 +312,9 @@ def serialize_purchase(
     fav: bool | None = None,
 ) -> dict[str, Any]:
     if brand_name is None:
-        brand = db.get(Brand, p.brand_id)
+        brand = db.scalars(
+            select(Brand).where(Brand.id == p.brand_id, Brand.user_id == p.user_id)
+        ).first()
         brand_name = brand.name if brand else ""
     return {
         "id": str(p.id),
@@ -297,8 +330,8 @@ def serialize_purchase(
         "fit_rating": p.fit_rating,
         "fit_note": p.fit_note,
         "note": p.note,
-        "tags": tags if tags is not None else entity_tags(db, "purchase", p.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "purchase", p.id),
+        "tags": tags if tags is not None else entity_tags(db, p.user_id, "purchase", p.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, p.user_id, "purchase", p.id),
         "created_at": iso(p.created_at),
         "updated_at": iso(p.updated_at),
     }
@@ -314,7 +347,9 @@ def serialize_wishlist(
 ) -> dict[str, Any]:
     if brand_name is None:
         if w.brand_id:
-            brand = db.get(Brand, w.brand_id)
+            brand = db.scalars(
+                select(Brand).where(Brand.id == w.brand_id, Brand.user_id == w.user_id)
+            ).first()
             brand_name = brand.name if brand else None
         else:
             brand_name = None
@@ -331,8 +366,8 @@ def serialize_wishlist(
         "priority": w.priority,
         "status": w.status,
         "note": w.note,
-        "tags": tags if tags is not None else entity_tags(db, "wishlist", w.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "wishlist", w.id),
+        "tags": tags if tags is not None else entity_tags(db, w.user_id, "wishlist", w.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, w.user_id, "wishlist", w.id),
         "created_at": iso(w.created_at),
         "updated_at": iso(w.updated_at),
     }
@@ -377,8 +412,8 @@ def serialize_subscription(
         "reminders_enabled": s.reminders_enabled,
         "remind_days": list(s.remind_days or []),
         "days_until_renewal": days,
-        "tags": tags if tags is not None else entity_tags(db, "subscription", s.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "subscription", s.id),
+        "tags": tags if tags is not None else entity_tags(db, s.user_id, "subscription", s.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, s.user_id, "subscription", s.id),
         "created_at": iso(s.created_at),
         "updated_at": iso(s.updated_at),
     }
@@ -416,8 +451,8 @@ def serialize_asset(
         "note": a.note,
         "reminders_enabled": a.reminders_enabled,
         "remind_days": list(a.remind_days or []),
-        "tags": tags if tags is not None else entity_tags(db, "asset", a.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "asset", a.id),
+        "tags": tags if tags is not None else entity_tags(db, a.user_id, "asset", a.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, a.user_id, "asset", a.id),
         "created_at": iso(a.created_at),
         "updated_at": iso(a.updated_at),
     }
@@ -439,8 +474,8 @@ def serialize_document(
         "note": d.note,
         "reminders_enabled": d.reminders_enabled,
         "remind_days": list(d.remind_days or []),
-        "tags": tags if tags is not None else entity_tags(db, "document", d.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "document", d.id),
+        "tags": tags if tags is not None else entity_tags(db, d.user_id, "document", d.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, d.user_id, "document", d.id),
         "created_at": iso(d.created_at),
         "updated_at": iso(d.updated_at),
     }
@@ -465,8 +500,8 @@ def serialize_insurance(
         "remind_days": list(p.remind_days or []),
         "premium": money(p.premium),
         "currency": p.currency,
-        "tags": tags if tags is not None else entity_tags(db, "insurance", p.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "insurance", p.id),
+        "tags": tags if tags is not None else entity_tags(db, p.user_id, "insurance", p.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, p.user_id, "insurance", p.id),
         "created_at": iso(p.created_at),
         "updated_at": iso(p.updated_at),
     }
@@ -487,8 +522,8 @@ def serialize_vault_public(
         "url": item.url,
         "has_note": bool(item.has_note),
         "key_version": item.key_version,
-        "tags": tags if tags is not None else entity_tags(db, "vault_item", item.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "vault_item", item.id),
+        "tags": tags if tags is not None else entity_tags(db, item.user_id, "vault_item", item.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, item.user_id, "vault_item", item.id),
         "created_at": iso(item.created_at),
         "updated_at": iso(item.updated_at),
         "last_revealed_at": iso(item.last_revealed_at),
@@ -511,8 +546,8 @@ def serialize_todo(
         "priority": t.priority,
         "status": t.status,
         "completed_at": iso(t.completed_at),
-        "tags": tags if tags is not None else entity_tags(db, "todo", t.id),
-        "is_favorite": fav if fav is not None else is_favorite(db, "todo", t.id),
+        "tags": tags if tags is not None else entity_tags(db, t.user_id, "todo", t.id),
+        "is_favorite": fav if fav is not None else is_favorite(db, t.user_id, "todo", t.id),
         "created_at": iso(t.created_at),
         "updated_at": iso(t.updated_at),
     }
@@ -576,51 +611,51 @@ def entity_link(entity_type: str, entity_id: uuid.UUID | str) -> str:
     return ENTITY_LINKS.get(entity_type, "/").format(id=entity_id)
 
 
-def entity_title(db: Session, entity_type: str, entity_id: uuid.UUID) -> tuple[str, str, str]:
-    """Return (title, subtitle, link) for an entity; raises KeyError if missing."""
+def entity_title(db: Session, user_id: uuid.UUID, entity_type: str, entity_id: uuid.UUID) -> tuple[str, str, str]:
+    """Return (title, subtitle, link) for an owned entity; raises KeyError if missing."""
     if entity_type == "brand":
-        obj = db.get(Brand, entity_id)
+        obj = db.scalars(select(Brand).where(Brand.id == entity_id, Brand.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.name, obj.notes or "", entity_link(entity_type, entity_id)
     if entity_type == "purchase":
-        obj = db.get(Purchase, entity_id)
+        obj = db.scalars(select(Purchase).where(Purchase.id == entity_id, Purchase.user_id == user_id)).first()
         if not obj:
             raise KeyError
-        brand = db.get(Brand, obj.brand_id)
+        brand = db.scalars(select(Brand).where(Brand.id == obj.brand_id, Brand.user_id == user_id)).first()
         return obj.item_name, f"{brand.name if brand else ''} · {iso_date(obj.purchased_at)}", entity_link(entity_type, entity_id)
     if entity_type == "wishlist":
-        obj = db.get(WishlistItem, entity_id)
+        obj = db.scalars(select(WishlistItem).where(WishlistItem.id == entity_id, WishlistItem.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.name, obj.status, entity_link(entity_type, entity_id)
     if entity_type == "subscription":
-        obj = db.get(Subscription, entity_id)
+        obj = db.scalars(select(Subscription).where(Subscription.id == entity_id, Subscription.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.service_name, f"{iso_date(obj.next_renewal_date)}", entity_link(entity_type, entity_id)
     if entity_type == "asset":
-        obj = db.get(Asset, entity_id)
+        obj = db.scalars(select(Asset).where(Asset.id == entity_id, Asset.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.name, obj.model or "", entity_link(entity_type, entity_id)
     if entity_type == "document":
-        obj = db.get(Document, entity_id)
+        obj = db.scalars(select(Document).where(Document.id == entity_id, Document.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.name, obj.doc_type, entity_link(entity_type, entity_id)
     if entity_type == "insurance":
-        obj = db.get(InsurancePolicy, entity_id)
+        obj = db.scalars(select(InsurancePolicy).where(InsurancePolicy.id == entity_id, InsurancePolicy.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.name, obj.insurer or "", entity_link(entity_type, entity_id)
     if entity_type == "vault_item":
-        obj = db.get(VaultItem, entity_id)
+        obj = db.scalars(select(VaultItem).where(VaultItem.id == entity_id, VaultItem.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.name, obj.account_label or "仅元数据", entity_link(entity_type, entity_id)
     if entity_type == "todo":
-        obj = db.get(Todo, entity_id)
+        obj = db.scalars(select(Todo).where(Todo.id == entity_id, Todo.user_id == user_id)).first()
         if not obj:
             raise KeyError
         return obj.title, obj.status, entity_link(entity_type, entity_id)

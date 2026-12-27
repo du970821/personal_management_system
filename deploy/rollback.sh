@@ -1,26 +1,15 @@
 #!/usr/bin/env bash
-# 回滚到上一版：静态文件退回 web.prev，代码退回上一提交，重启后端并 reload nginx
+# 回滚到上一提交并重建容器
 set -euo pipefail
 APP_DIR="${APP_DIR:-/opt/personal_management_system}"
 REPO_DIR="$APP_DIR/repo"
-WEB_DIR="$APP_DIR/web"
-SERVICE="${SERVICE:-pms-backend}"
+COMPOSE_FILE="$REPO_DIR/deploy/docker-compose.yml"
+ENV_FILE="$REPO_DIR/deploy/.env"
 
 PREV="$(git -C "$REPO_DIR" rev-parse HEAD~1)"
 echo "[rollback] 代码回滚到 $PREV"
 git -C "$REPO_DIR" reset --hard "$PREV"
-
-if [ -d "$WEB_DIR.prev" ]; then
-  echo "[rollback] 静态文件退回上一版"
-  rm -rf "$WEB_DIR.broken" || true
-  [ -d "$WEB_DIR" ] && mv "$WEB_DIR" "$WEB_DIR.broken"
-  mv "$WEB_DIR.prev" "$WEB_DIR"
-fi
-
-if command -v systemctl >/dev/null && systemctl list-unit-files 2>/dev/null | grep -q "^$SERVICE.service"; then
-  systemctl restart "$SERVICE"
-fi
-if command -v nginx >/dev/null; then
-  nginx -t && nginx -s reload
-fi
+cd "$REPO_DIR/deploy"
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --build
+docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps
 echo "[rollback] 完成，当前提交 $(git -C "$REPO_DIR" rev-parse --short HEAD)"

@@ -1,28 +1,23 @@
 #!/usr/bin/env bash
-# 本机发布脚本 —— personal_management_system（前端 Vue3+ElementPlus / 后端 FastAPI）
-# 运行位置：目标机（117.72.166.35 本机）。入口：bash deploy/deploy.sh [--dry-run]
-# 幂等：可反复执行；失败即退出（set -e），不会半途继续。
+# 个人管理系统发布脚本（Docker Compose：postgres + fastapi + nginx 同域前端）
+# 运行位置：目标机（117.72.166.35 本机）。入口：bash deploy.sh [--dry-run]
 set -euo pipefail
 
-APP_DIR="${APP_DIR:-/opt/personal_management_system}"   # 部署根目录
-REPO_DIR="$APP_DIR/repo"                                 # 代码检出
-WEB_DIR="$APP_DIR/web"                                   # nginx 静态根（本轮构建产物）
+APP_DIR="${APP_DIR:-/opt/personal_management_system}"
+REPO_DIR="$APP_DIR/repo"
+COMPOSE_FILE="$REPO_DIR/deploy/docker-compose.yml"
+ENV_FILE="$REPO_DIR/deploy/.env"
 REPO_URL="${REPO_URL:-https://github.com/du970821/personal_management_system.git}"
 BRANCH="${BRANCH:-main}"
-VENV="$APP_DIR/venv"
-SERVICE="${SERVICE:-pms-backend}"                        # systemd 单元名
+PUBLIC_PORT="${PUBLIC_PORT:-18080}"
 
 DRY_RUN=0; [ "${1:-}" = "--dry-run" ] && DRY_RUN=1
 say(){ printf '[deploy] %s\n' "$*"; }
 run(){ if [ "$DRY_RUN" = 1 ]; then printf '[dry-run] %s\n' "$*"; else "$@"; fi; }
 
-# 0. 前置检查
-if [ ! -f "$REPO_DIR/backend/main.py" ] && [ ! -f "$REPO_DIR/frontend/package.json" ]; then
-  say "仓库里既没有 backend/main.py 也没有 frontend/package.json，无法发布"
-  exit 2
-fi
+command -v docker >/dev/null || { say "缺少 docker"; exit 2; }
 
-# 1. 同步代码（公开仓库 HTTPS 拉取，无需令牌）
+# 1. 同步代码
 run mkdir -p "$APP_DIR"
 if [ ! -d "$REPO_DIR/.git" ]; then
   say "首次克隆 $REPO_URL"
@@ -34,43 +29,27 @@ else
   run git -C "$REPO_DIR" reset --hard "origin/$BRANCH"
 fi
 
-# 2. 后端：虚拟环境 + 依赖
-if [ -f "$REPO_DIR/backend/requirements.txt" ]; then
-  say "安装后端依赖"
-  run bash -c "[ -x '$VENV/bin/python' ] || python3 -m venv '$VENV'"
-  run "$VENV/bin/pip" install -q --upgrade pip
-  run "$VENV/bin/pip" install -q -r "$REPO_DIR/backend/requirements.txt"
+# 2. 前置检查
+if [ ! -f "$COMPOSE_FILE" ]; then
+  say "仓库里没有 deploy/docker-compose.yml，无法发布"; exit 2
 fi
-
-# 3. 前端：构建 → 备份上一版 → 切换静态根
-if [ -f "$REPO_DIR/frontend/package.json" ]; then
-  say "构建前端"
-  run bash -c "cd '$REPO_DIR/frontend' && (npm ci || npm install) && npm run build"
-  if [ -d "$REPO_DIR/frontend/dist" ]; then
-    say "切换静态文件（上一版保留在 web.prev）"
-    run rm -rf "$WEB_DIR.prev"
-    if [ -d "$WEB_DIR" ]; then run mv "$WEB_DIR" "$WEB_DIR.prev"; fi
-    run mkdir -p "$WEB_DIR"
-    run bash -c "cp -r '$REPO_DIR/frontend/dist/.' '$WEB_DIR/'"
+if [ ! -f "$ENV_FILE" ]; then
+  if [ -f "$REPO_DIR/deploy/.env.example" ]; then
+    say "首次发布：由 .env.example 生成 deploy/.env（部署后请补充真实配置）"
+    run cp "$REPO_DIR/deploy/.env.example" "$ENV_FILE"
   else
-    say "未找到 frontend/dist，跳过静态切换"; 
+    say "缺少 deploy/.env 与 deploy/.env.example"; exit 2
   fi
 fi
 
-# 4. 后端重启
-if command -v systemctl >/dev/null && systemctl list-unit-files 2>/dev/null | grep -q "^$SERVICE.service"; then
-  say "重启 $SERVICE"
-  run systemctl restart "$SERVICE"
-else
-  say "未找到 systemd 单元 $SERVICE（本次只更新了文件，未重启后端）"
-fi
+# 3. 构建并启动
+say "docker compose up -d --build"
+run bash -c "cd '$REPO_DIR/deploy' && docker compose -f '$COMPOSE_FILE' --env-file '$ENV_FILE' up -d --build"
 
-# 5. nginx 校验 + reload
-if command -v nginx >/dev/null; then
-  run nginx -t
-  run nginx -s reload
-fi
+# 4. 查看状态
+say "容器状态"
+run bash -c "cd '$REPO_DIR/deploy' && docker compose -f '$COMPOSE_FILE' --env-file '$ENV_FILE' ps"
 
 COMMIT="$(git -C "$REPO_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
-say "发布完成 commit=$COMMIT"
+say "发布完成 commit=$COMMIT 公网端口=$PUBLIC_PORT"
 printf '%s\n' "$COMMIT" > "$APP_DIR/.current_commit"

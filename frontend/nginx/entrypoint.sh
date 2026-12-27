@@ -10,6 +10,21 @@ PUBLIC_HOST="${PUBLIC_HOST:-127.0.0.1}"
 mkdir -p "$CERT_DIR" /tmp/nginx
 chmod 700 "$CERT_DIR" 2>/dev/null || true
 
+if [ "$TLS_MODE" = "none" ]; then
+  # Plain HTTP mode: no certificate needed, serve the same app over http://
+  # by stripping the TLS directives from the stock nginx config.
+  : > /tmp/pms-hsts.conf
+  sed -e 's/listen 8443 ssl;/listen 8443;/' \
+      -e '/ssl_certificate/d' \
+      -e '/ssl_protocols/d' \
+      -e '/ssl_prefer_server_ciphers/d' \
+      -e '/ssl_session_cache/d' \
+      -e '/ssl_session_timeout/d' \
+      -e 's/X-Forwarded-Proto https/X-Forwarded-Proto http/' \
+      /etc/nginx/nginx.conf > /tmp/nginx.conf
+  exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+fi
+
 if [ "$TLS_MODE" = "provided" ]; then
   SRC_CERT="${TLS_CERT_PATH:-}"
   SRC_KEY="${TLS_KEY_PATH:-}"

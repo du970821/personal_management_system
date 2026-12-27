@@ -137,6 +137,15 @@ class Settings(BaseSettings):
         return f"https://{host}:{self.public_port}"
 
     @property
+    def cookie_secure(self) -> bool:
+        """Cookies must be Secure only when the public URL is HTTPS.
+
+        Browsers refuse to store Secure cookies on plain-HTTP origins, which
+        would break login when the app is published over http://.
+        """
+        return self.effective_public_url.lower().startswith("https://")
+
+    @property
     def trusted_host_list(self) -> list[str]:
         if self.trusted_hosts.strip():
             return [h.strip() for h in self.trusted_hosts.split(",") if h.strip()]

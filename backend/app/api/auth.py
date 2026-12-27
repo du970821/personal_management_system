@@ -99,7 +99,7 @@ def _set_auth_cookies(response: Response, session_token: str, csrf_token: str, m
         session_token,
         max_age=max_age,
         path="/",
-        secure=True,
+        secure=get_settings().cookie_secure,
         httponly=True,
         samesite="lax",
     )
@@ -108,7 +108,7 @@ def _set_auth_cookies(response: Response, session_token: str, csrf_token: str, m
         csrf_token,
         max_age=max_age,
         path="/",
-        secure=True,
+        secure=get_settings().cookie_secure,
         httponly=False,
         samesite="lax",
     )
@@ -120,7 +120,7 @@ def _clear_mfa_cookie(response: Response) -> None:
         "",
         max_age=0,
         path="/api/v1/auth",
-        secure=True,
+        secure=get_settings().cookie_secure,
         httponly=True,
         samesite="strict",
     )
@@ -170,7 +170,7 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
         challenge_token,
         max_age=settings.mfa_challenge_ttl_seconds,
         path="/api/v1/auth",
-        secure=True,
+        secure=get_settings().cookie_secure,
         httponly=True,
         samesite="strict",
     )
@@ -281,7 +281,7 @@ def me(request: Request, response: Response, db: Session = Depends(get_db)):
             csrf_token,
             max_age=get_settings().session_absolute_hours * 3600,
             path="/",
-            secure=True,
+            secure=get_settings().cookie_secure,
             httponly=False,
             samesite="lax",
         )
@@ -362,7 +362,7 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
         (CSRF_COOKIE, "/", False, "lax"),
         (MFA_COOKIE, "/api/v1/auth", True, "strict"),
     ):
-        response.delete_cookie(name, path=path, secure=True, httponly=httponly, samesite=samesite)
+        response.delete_cookie(name, path=path, secure=get_settings().cookie_secure, httponly=httponly, samesite=samesite)
     response.status_code = 204
     response.headers["Cache-Control"] = "no-store"
     return response

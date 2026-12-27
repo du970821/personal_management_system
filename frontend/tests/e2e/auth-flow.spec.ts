@@ -33,7 +33,7 @@ function totp(secret: string, offset = 0): string {
     bits += idx.toString(2).padStart(5, '0')
   }
   const bytes: number[] = []
-  for (let i = 0; i + 8 <= bits.length; i += 8) bits.push(parseInt(bits.slice(i, i + 8), 2))
+  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2))
   const counter = Math.floor(Date.now() / 1000 / 30) + offset
   const msg = Buffer.alloc(8)
   msg.writeBigUInt64BE(BigInt(counter))
@@ -207,7 +207,6 @@ test('changing password revokes the other session and rotates the login password
 
 test('admin TOTP login still works and does not see the new account data', async ({
   page,
-  browser,
   request,
 }) => {
   test.skip(!adminEmail || !adminPassword || !secretFile, 'Set E2E admin credentials to run this E2E')

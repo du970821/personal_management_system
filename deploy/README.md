@@ -29,8 +29,7 @@
 | `REPO_URL` | `https://github.com/du970821/personal_management_system.git` | 仓库地址 |
 | `BRANCH` | `main` | 发布分支 |
 | `SERVICE` | `pms-backend` | systemd 单元名 |
-| `SMOKE_BASE` | `http://127.0.0.1:8000` | 冒烟地址 |
-| `SMOKE_PATHS` | `/ /api/health` | 冒烟路径（空格分隔） |
+| `SMOKE_URLS` | `http://127.0.0.1:8000/api/health http://127.0.0.1/` | 冒烟 URL 列表（空格分隔） |
 
 ## 前置组件（一次性，见 `examples/`）
 

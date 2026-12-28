@@ -325,11 +325,11 @@ onBeforeUnmount(() => {
           <el-table-column label="备注" width="64">
             <template #default="{ row }">{{ row.has_note ? '有' : '无' }}</template>
           </el-table-column>
-          <el-table-column prop="key_version" label="密钥版本" class-name="numeric-cell" width="76" />
+          <el-table-column prop="key_version" label="密钥版本" class-name="numeric-cell" width="88" />
           <el-table-column label="最近查看" class-name="numeric-cell" width="140">
             <template #default="{ row }">{{ formatDateTime(row.last_revealed_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="300">
+          <el-table-column label="操作" width="340">
             <template #default="{ row }">
               <div class="row-actions">
                 <FavoriteButton entity-type="vault_item" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />

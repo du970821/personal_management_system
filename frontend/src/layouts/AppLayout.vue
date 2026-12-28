@@ -191,8 +191,4 @@ onBeforeUnmount(() => {
   </div>
 </template>
 
-<style scoped>
-.account-mobile-label {
-  display: none;
-}
-</style>
+<style scoped></style>

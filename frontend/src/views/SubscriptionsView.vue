@@ -289,7 +289,7 @@ onMounted(async () => {
               <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
             </template>
           </el-table-column>
-                  <template #empty><el-empty description="暂无续费记录" :image-size="72" /></template>
+                  <template #empty><el-empty description="暂无订阅" :image-size="72" /></template>
         </el-table>
       </div>
       <div class="table-scroll-hint">左右滑动查看全部列</div>

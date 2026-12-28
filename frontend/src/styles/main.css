@@ -187,6 +187,10 @@ a:hover {
   vertical-align: bottom;
 }
 
+.account-button .account-mobile-label {
+  display: none;
+}
+
 .content {
   flex: 1;
   min-width: 0;

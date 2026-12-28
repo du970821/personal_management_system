@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, errorMessage } from '@/api/http'
 import type { Tag } from '@/api/types'
+import EmptyState from '@/components/EmptyState.vue'
 
 const props = defineProps<{
   modelValue: boolean
@@ -72,7 +73,12 @@ async function save() {
         {{ tag.name }}
       </el-option>
     </el-select>
-    <el-empty v-if="allTags.length === 0" description="暂无标签，可在“设置 → 标签管理”中创建" :image-size="60" />
+    <EmptyState
+      v-if="allTags.length === 0"
+      title="暂无可选标签"
+      description="可在“设置 → 标签管理”中创建标签"
+      icon="bookmark"
+    />
     <p class="hint">可在“设置 → 标签管理”中创建、编辑或删除标签。</p>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
@@ -83,7 +89,7 @@ async function save() {
 
 <style scoped>
 .hint {
-  margin-top: 10px;
+  margin-top: 12px;
 }
 
 .tag-dot {

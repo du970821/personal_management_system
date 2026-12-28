@@ -1,18 +1,28 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError, api, downloadFile, errorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
+import { useDashboardStore } from '@/stores/dashboard'
+import { useThemeStore } from '@/stores/theme'
 import type { Settings, Tag } from '@/api/types'
+import type { ThemePreference } from '@/utils/theme'
 import PageError from '@/components/PageError.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import ListSkeleton from '@/components/ListSkeleton.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import TagChip from '@/components/TagChip.vue'
+import AppearanceSelector from '@/components/AppearanceSelector.vue'
 import { formatDateTime, parseRemindDays } from '@/utils/format'
 
 const router = useRouter()
 const auth = useAuthStore()
 const notificationsStore = useNotificationsStore()
+const dashboardStore = useDashboardStore()
+const theme = useThemeStore()
 const settings = ref<Settings | null>(null)
 const loading = ref(false)
 const error = ref('')
@@ -36,6 +46,17 @@ const changePasswordSuccess = ref('')
 const passwordSaving = ref(false)
 const passwordRetrySeconds = ref(0)
 let passwordTimer: number | null = null
+
+const currentThemeLabel = computed(() => {
+  const resolved = theme.resolved === 'dark' ? '深色' : '浅色'
+  const pref =
+    theme.preference === 'system' ? '跟随系统' : theme.preference === 'dark' ? '手动' : '手动'
+  return `当前：${resolved}（${pref}）`
+})
+
+function selectTheme(pref: ThemePreference) {
+  theme.setPreference(pref)
+}
 
 function startPasswordCountdown(seconds: number) {
   passwordRetrySeconds.value = Math.max(1, Math.ceil(seconds))
@@ -127,7 +148,7 @@ async function changePassword() {
 const tags = ref<Tag[]>([])
 const tagDialogVisible = ref(false)
 const tagEditingId = ref<string | null>(null)
-const tagForm = reactive({ name: '', color: '#2563EB' })
+const tagForm = reactive({ name: '', color: '#4F46E5' })
 
 async function load() {
   loading.value = true
@@ -207,7 +228,7 @@ async function doExport() {
 function openTagCreate() {
   tagEditingId.value = null
   tagForm.name = ''
-  tagForm.color = '#2563EB'
+  tagForm.color = '#4F46E5'
   tagDialogVisible.value = true
 }
 
@@ -258,7 +279,8 @@ async function logout() {
   } catch {
     // ignore
   }
-  notificationsStore.stopPolling()
+  notificationsStore.reset()
+  dashboardStore.reset()
   await router.push('/login')
 }
 
@@ -270,12 +292,25 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <PageHeader title="设置" description="管理账户提醒、修改密码、导出数据与标签。">
+    <PageHeader title="设置" description="管理账户提醒、外观主题、修改密码、导出数据与标签。">
       <el-button :loading="loading" @click="load">刷新</el-button>
     </PageHeader>
     <PageError :message="error" @retry="load" />
-    <el-skeleton v-if="loading && !settings" :rows="6" animated />
+    <ListSkeleton v-if="loading && !settings" variant="settings" :rows="4" />
     <template v-else-if="settings">
+      <el-card class="mb">
+        <template #header><span class="section-title">外观</span></template>
+        <el-form label-position="top">
+          <el-form-item label="主题偏好">
+            <AppearanceSelector
+              :preference="theme.preference"
+              @select="selectTheme"
+            />
+          </el-form-item>
+        </el-form>
+        <p class="hint" data-testid="theme-current">{{ currentThemeLabel }} · 主题仅保存在本浏览器 localStorage，不同步账号或设备，即选即生效。</p>
+      </el-card>
+
       <el-card class="mb">
         <template #header><span class="section-title">账户与提醒</span></template>
         <el-form label-position="top">
@@ -292,9 +327,7 @@ onBeforeUnmount(() => {
         <div class="channel-row">
           <div class="channel-name">
             <strong>邮件 SMTP</strong>
-            <el-tag :type="settings.channels.smtp.configured ? 'success' : 'info'" size="small">
-              {{ settings.channels.smtp.configured ? '已配置' : '未配置' }}
-            </el-tag>
+            <StatusPill :tone="settings.channels.smtp.configured ? 'ok' : 'neutral'" :label="settings.channels.smtp.configured ? '已配置' : '未配置'" />
           </div>
           <div class="channel-actions">
             <el-switch v-model="form.email_enabled" :disabled="!settings.channels.smtp.configured" aria-label="启用邮件提醒" />
@@ -304,9 +337,7 @@ onBeforeUnmount(() => {
         <div class="channel-row">
           <div class="channel-name">
             <strong>飞书机器人</strong>
-            <el-tag :type="settings.channels.feishu.configured ? 'success' : 'info'" size="small">
-              {{ settings.channels.feishu.configured ? '已配置' : '未配置' }}
-            </el-tag>
+            <StatusPill :tone="settings.channels.feishu.configured ? 'ok' : 'neutral'" :label="settings.channels.feishu.configured ? '已配置' : '未配置'" />
           </div>
           <div class="channel-actions">
             <el-switch v-model="form.feishu_enabled" :disabled="!settings.channels.feishu.configured" aria-label="启用飞书提醒" />
@@ -316,9 +347,7 @@ onBeforeUnmount(() => {
         <div class="channel-row">
           <div class="channel-name">
             <strong>通用 Webhook</strong>
-            <el-tag :type="settings.channels.webhook.configured ? 'success' : 'info'" size="small">
-              {{ settings.channels.webhook.configured ? '已配置' : '未配置' }}
-            </el-tag>
+            <StatusPill :tone="settings.channels.webhook.configured ? 'ok' : 'neutral'" :label="settings.channels.webhook.configured ? '已配置' : '未配置'" />
           </div>
           <div class="channel-actions">
             <el-switch v-model="form.webhook_enabled" :disabled="!settings.channels.webhook.configured" aria-label="启用 Webhook 提醒" />
@@ -326,7 +355,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <p class="hint">渠道是否已配置只显示“已配置/未配置”，不会展示主机、用户名、Webhook URL 或任何密钥。环境变量修改后需重启后端容器生效。</p>
-        <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
+        <el-button class="mt" :loading="saving" @click="save">保存设置</el-button>
       </el-card>
 
       <el-card class="mb">
@@ -386,7 +415,6 @@ onBeforeUnmount(() => {
             data-testid="change-password-success"
           />
           <el-button
-            type="primary"
             :loading="passwordSaving"
             :disabled="passwordRetrySeconds > 0"
             data-testid="change-password-submit"
@@ -401,7 +429,7 @@ onBeforeUnmount(() => {
       <el-card class="mb">
         <template #header><span class="section-title">数据导出</span></template>
         <p class="hint">导出 JSON 不包含密钥本体、密文、密码哈希、会话、登录尝试或审计详情；恢复请使用数据库备份，不使用该 JSON。</p>
-        <el-button type="primary" @click="exportVisible = true">导出数据</el-button>
+        <el-button class="mt" @click="exportVisible = true">导出数据</el-button>
       </el-card>
 
       <el-card class="mb">
@@ -419,14 +447,19 @@ onBeforeUnmount(() => {
         <template #header>
           <div class="card-header-row">
             <span class="section-title">标签管理</span>
-            <el-button size="small" type="primary" @click="openTagCreate">新增标签</el-button>
+            <el-button size="small" class="btn--tonal" @click="openTagCreate">新增标签</el-button>
           </div>
         </template>
-        <el-empty v-if="tags.length === 0" description="暂无标签" :image-size="80">
-          <el-button type="primary" @click="openTagCreate">新增标签</el-button>
-        </el-empty>
+        <EmptyState
+          v-if="tags.length === 0"
+          title="暂无标签"
+          description="创建标签后可给订阅、资产、证件、待办等记录分类。"
+          icon="bookmark"
+        >
+          <el-button class="btn--tonal" @click="openTagCreate">新增标签</el-button>
+        </EmptyState>
         <div v-for="tag in tags" :key="tag.id" class="tag-row">
-          <span><el-tag :color="tag.color" effect="dark">{{ tag.name }}</el-tag></span>
+          <span><TagChip :name="tag.name" :color="tag.color" /></span>
           <span class="row-actions">
             <el-button size="small" @click="openTagEdit(tag)">编辑</el-button>
             <el-button size="small" type="danger" @click="removeTag(tag)">删除</el-button>
@@ -465,7 +498,7 @@ onBeforeUnmount(() => {
   gap: 12px;
   padding: 10px 0;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--pms-border);
+  border-bottom: 1px solid var(--pms-line);
 }
 
 .channel-row:last-of-type {
@@ -497,7 +530,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 12px;
   padding: 8px 0;
-  border-bottom: 1px solid var(--pms-border);
+  border-bottom: 1px solid var(--pms-line);
   flex-wrap: wrap;
 }
 

@@ -30,6 +30,10 @@ deploy/      Docker Compose、Nginx TLS/HTTP 入口、发布/初始化/备份/�
 docs/        运维说明（OPERATIONS.md）与安全说明（SECURITY.md）
 ```
 
+## 前端文档与主题
+
+前端已升级为明暗双主题（晨光靛蓝 / 夜航墨蓝，`<html data-theme>` + `localStorage["pms.theme"]`，默认跟随系统、挂载前由 `<head>` 内联脚本设置防闪烁）+ 236px 分组侧边导航 + 仪表盘真实接口聚合；主题机制、tokens 维护、Element Plus 映射、CSP hash 维护与仪表盘口径见 [frontend/README.md](frontend/README.md)。
+
 ## 本地开发
 
 ### 后端

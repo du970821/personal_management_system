@@ -23,10 +23,10 @@ const router = useRouter()
   text-align: center;
 }
 .not-found-code {
-  font-size: 56px;
+  font-size: var(--pms-fs-38);
   font-weight: 700;
-  line-height: 1;
-  color: var(--pms-primary);
+  line-height: 1.1;
+  color: var(--pms-action-ink);
   margin-bottom: 12px;
   font-variant-numeric: tabular-nums;
 }

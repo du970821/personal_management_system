@@ -26,5 +26,9 @@ export const useNotificationsStore = defineStore('notifications', {
         this.timer = null
       }
     },
+    reset() {
+      this.stopPolling()
+      this.unreadCount = 0
+    },
   },
 })

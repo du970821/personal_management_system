@@ -4,6 +4,28 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="referrer" content="same-origin" />
+    <meta name="theme-color" content="#F4F5FB" />
+    <script id="pms-theme-init">
+(function () {
+  var dark = false;
+  try {
+    var saved = localStorage.getItem('pms.theme');
+    if (saved === 'dark') dark = true;
+    else if (saved === 'light') dark = false;
+    else dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  } catch (e) {
+    try { dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); }
+    catch (e2) { dark = false; }
+  }
+  var theme = dark ? 'dark' : 'light';
+  var root = document.documentElement;
+  root.setAttribute('data-theme', theme);
+  root.style.colorScheme = theme;
+  root.style.backgroundColor = dark ? '#070C18' : '#F4F5FB';
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#070C18' : '#F4F5FB');
+})();
+    </script>
     <title>个人管理系统</title>
   </head>
   <body>

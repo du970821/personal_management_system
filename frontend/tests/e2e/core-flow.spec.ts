@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 
 const email = process.env.E2E_EMAIL || ''
 const password = process.env.E2E_PASSWORD || ''
+const allowedHostname = new URL(process.env.E2E_BASE_URL || 'https://127.0.0.1:18080').hostname
 
 async function login(page: import('@playwright/test').Page) {
   await page.goto('/login')
@@ -20,7 +21,7 @@ test.describe('core flows', () => {
     const externalRequests: string[] = []
     page.on('request', (req) => {
       const url = new URL(req.url())
-      if (url.protocol.startsWith('http') && url.hostname !== new URL(page.url()).hostname && !url.hostname.startsWith('127.0.0.1')) {
+      if (url.protocol.startsWith('http') && url.hostname !== allowedHostname && !url.hostname.startsWith('127.0.0.1')) {
         externalRequests.push(req.url())
       }
     })
@@ -38,7 +39,7 @@ test.describe('core flows', () => {
     // Purchase snapshot: create M then change brand size to L and verify history stays M
     await page.goto('/purchases')
     await page.getByRole('button', { name: '新增购买' }).click()
-    await page.getByLabel('品牌').click()
+    await page.getByRole('combobox', { name: '品牌', exact: true }).click()
     await page.getByRole('option', { name: brandName }).click()
     await page.getByLabel('商品名称').fill(`E2E Shirt ${Date.now()}`)
     await page.getByLabel('购买尺码（独立历史快照）').fill('M')
@@ -59,7 +60,7 @@ test.describe('core flows', () => {
     await page.getByRole('button', { name: '查看' }).first().click()
     await expect(page.getByTestId('reveal-secret')).toContainText('••')
     await page.getByRole('button', { name: '显示' }).click()
-    await expect(page.getByTestId('reveal-secret')).toContainText(canary)
+    await expect(page.getByTestId('reveal-secret')).toHaveValue(canary)
     await page.getByRole('button', { name: '关闭并清空' }).click()
     await expect(page.getByText(canary)).toHaveCount(0)
 

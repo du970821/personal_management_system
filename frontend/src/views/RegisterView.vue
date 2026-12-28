@@ -177,7 +177,7 @@ onBeforeUnmount(() => {
         {{ retrySeconds > 0 ? `请等待 ${retrySeconds} 秒` : '注册' }}
       </el-button>
       <div class="auth-switch">
-        <el-button link type="primary" data-testid="register-login-link" @click="goLogin">已有账号？去登录</el-button>
+        <button type="button" class="text-link" data-testid="register-login-link" @click="goLogin">已有账号？去登录</button>
       </div>
     </el-form>
   </AuthShell>

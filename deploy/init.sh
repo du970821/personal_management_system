@@ -62,7 +62,7 @@ cat <<'EOF'
   1. 使用 ADMIN_EMAIL 与 ADMIN_PASSWORD 对应的邮箱和密码登录（所有人均为邮箱 + 密码，无需动态码）；
   2. 将 deploy/.env 中的 ADMIN_PASSWORD 清空/删除并保持文件权限 600；
   3. 运行 bash deploy/smoke.sh 验证首页、/api/v1/health 与无状态认证检查。
-[重置密码] bash deploy/init.sh --reset-password（不撤销其他会话以外的数据；密码不打印）
+[重置密码] bash deploy/init.sh --reset-password（重置目标用户密码并撤销其全部会话，不改动其他数据；密码不打印）
 [说明] --reset-totp 已移除，TOTP 动态码不再需要；旧 .secrets 中 totp-qr.png / totp-*.txt 可按下述命令一次性清理：
   find deploy/.secrets -maxdepth 1 -type f \( -name 'totp-qr.png' -o -name 'totp-*.txt' \) -print -delete
 EOF

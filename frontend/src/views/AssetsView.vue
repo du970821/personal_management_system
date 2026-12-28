@@ -251,4 +251,3 @@ onMounted(async () => {
     <TagAssignDialog v-model="tagDialogVisible" entity-type="asset" :entity-id="tagTarget?.id || ''" :current="tagTarget?.tags || []" @saved="load" />
   </div>
 </template>
-

@@ -928,7 +928,16 @@ a:hover {
   }
 
   .el-button--small {
-    min-height: 36px;
+    min-height: var(--pms-touch-height);
+  }
+
+  .el-button.is-circle,
+  .el-button--small.is-circle {
+    width: var(--pms-touch-height);
+    height: var(--pms-touch-height);
+    min-width: var(--pms-touch-height);
+    min-height: var(--pms-touch-height);
+    padding: 0;
   }
 
   .el-dialog__header {

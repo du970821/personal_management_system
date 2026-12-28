@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 # 从 pg_dump -Fc 备份恢复数据库（需要 --yes 显式确认）
+# 默认：恢复后启动 backend/nginx、检查迁移并运行冒烟（适用于恢复到当前版本）。
+# --no-start：只停止 backend/nginx 并恢复数据库，不启动服务、不执行迁移/冒烟；
+#   用于回滚到旧迁移版本（如 0003 之前）前先恢复匹配的旧备份，再切换代码启动，
+#   避免当前 0003 代码自动执行 alembic upgrade head 重放 0003。
 # 警告：会重建数据库；恢复后需使用与备份匹配的 VAULT_MASTER_KEY 版本。
 set -euo pipefail
 
@@ -17,13 +21,33 @@ env_get() {
   printf '%s' "$value"
 }
 
-BACKUP_FILE="${1:-}"
+BACKUP_FILE=""
 CONFIRMED=0
+NO_START=0
 for arg in "$@"; do
-  [ "$arg" = "--yes" ] && CONFIRMED=1
+  case "$arg" in
+    --yes) CONFIRMED=1 ;;
+    --no-start) NO_START=1 ;;
+    -h|--help)
+      echo "用法: bash deploy/restore.sh <backup.dump> --yes [--no-start]"
+      exit 0
+      ;;
+    -*)
+      echo "未知参数: $arg" >&2
+      echo "用法: bash deploy/restore.sh <backup.dump> --yes [--no-start]" >&2
+      exit 2
+      ;;
+    *)
+      if [ -n "$BACKUP_FILE" ]; then
+        echo "只能指定一个备份文件" >&2
+        exit 2
+      fi
+      BACKUP_FILE="$arg"
+      ;;
+  esac
 done
 if [ -z "$BACKUP_FILE" ] || [ ! -f "$BACKUP_FILE" ] || [ ! -s "$BACKUP_FILE" ]; then
-  echo "用法: bash deploy/restore.sh <backup.dump> --yes" >&2
+  echo "用法: bash deploy/restore.sh <backup.dump> --yes [--no-start]" >&2
   exit 2
 fi
 if [ "$CONFIRMED" != "1" ]; then
@@ -48,6 +72,11 @@ dc exec -T db psql -U "$DB_USER" -d postgres -v ON_ERROR_STOP=1 \
   -c "CREATE DATABASE \"$DB_NAME\" OWNER \"$DB_USER\";"
 echo "[restore] 导入备份文件"
 dc exec -T db pg_restore -U "$DB_USER" -d "$DB_NAME" --no-owner --exit-on-error < "$BACKUP_FILE"
+if [ "$NO_START" = "1" ]; then
+  echo "[restore] 已导入备份；按 --no-start 跳过启动服务、迁移检查与冒烟。"
+  echo "[restore] 下一步：切换到与备份迁移版本匹配的代码提交，再执行 docker compose --env-file .env up -d --build 并验证健康。"
+  exit 0
+fi
 echo "[restore] 启动服务并检查迁移"
 dc up -d db backend nginx
 healthy=0

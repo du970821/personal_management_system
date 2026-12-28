@@ -30,6 +30,7 @@ function reset() {
 }
 
 async function submit() {
+  if (loading.value) return
   error.value = ''
   if (!password.value) {
     error.value = '请输入当前密码'
@@ -78,7 +79,6 @@ function close() {
           show-password
           autocomplete="current-password"
           data-testid="stepup-password"
-          @keyup.enter="submit"
         />
       </el-form-item>
       <el-alert v-if="error" type="error" :closable="false" :title="error" data-testid="stepup-error" />

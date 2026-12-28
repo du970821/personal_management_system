@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# 回滚到上一提交并重建容器
-# 注意：本脚本只回退代码并重建容器，不会回滚数据库迁移/数据。
-# 涉及不兼容迁移（如 0003_remove_totp 删除 TOTP 列/表）的发布回滚前必须先备份；
-# 回滚代码前需停机并用升级前备份恢复数据库，且离线保存匹配的 VAULT_MASTER_KEY 版本。
+# 回滚到上一提交（HEAD~1）并重建容器
+# 注意：本脚本只回退代码一个提交并重建容器，不会回滚数据库迁移/数据。
+# 涉及不兼容迁移（如 0003_remove_totp 删除 TOTP 列/表）的回滚不能直接使用本脚本直达：
+# 需按 docs/OPERATIONS.md 第 8 节先执行
+#   bash deploy/restore.sh <升级前备份.dump> --yes --no-start
+# 再 git reset --hard <目标旧提交 SHA> 并 docker compose --env-file .env up -d --build，
+# 让旧代码在已恢复的旧迁移版本数据库上启动（避免 0003 代码先启动重放迁移）；
+# 同时离线保存与备份匹配的 VAULT_MASTER_KEY 版本。
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/personal_management_system}"
@@ -22,7 +26,13 @@ env_get() {
 
 PUBLIC_HOST_VAL="$(env_get "$ENV_FILE" PUBLIC_HOST "")"
 PUBLIC_PORT_VAL="$(env_get "$ENV_FILE" PUBLIC_PORT 18080)"
-PUBLIC_URL_VAL="$(env_get "$ENV_FILE" PUBLIC_URL "https://${PUBLIC_HOST_VAL}:${PUBLIC_PORT_VAL}")"
+TLS_MODE_VAL="$(env_get "$ENV_FILE" TLS_MODE selfsigned)"
+if [ "$TLS_MODE_VAL" = "none" ]; then
+  DEFAULT_SCHEME="http"
+else
+  DEFAULT_SCHEME="https"
+fi
+PUBLIC_URL_VAL="$(env_get "$ENV_FILE" PUBLIC_URL "${DEFAULT_SCHEME}://${PUBLIC_HOST_VAL}:${PUBLIC_PORT_VAL}")"
 
 if [ ! -d "$REPO_DIR/.git" ]; then
   echo "[rollback] 未找到仓库目录 $REPO_DIR" >&2

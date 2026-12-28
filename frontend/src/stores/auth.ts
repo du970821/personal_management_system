@@ -60,10 +60,12 @@ export const useAuthStore = defineStore('auth', {
       })
     },
     async changePassword(currentPassword: string, newPassword: string): Promise<ChangePasswordResponse> {
-      return api<ChangePasswordResponse>('/auth/change-password', {
+      const result = await api<ChangePasswordResponse>('/auth/change-password', {
         method: 'POST',
         body: { current_password: currentPassword, new_password: newPassword },
       })
+      if (this.session) this.session.step_up_until = null
+      return result
     },
     async stepUp(password: string): Promise<StepUpResponse> {
       const result = await api<StepUpResponse>('/auth/step-up', {

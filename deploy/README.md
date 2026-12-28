@@ -13,8 +13,8 @@
 | `smoke.sh` | 发布后冒烟：默认按 `.env` 的 `TLS_MODE`/`PUBLIC_URL` 选择 http 或 https，检查首页与 `/api/v1/health`（200 且 `db: ok`），并增加无状态检查：未登录 `/api/v1/auth/me`、`/api/v1/brands` 返回 401，非法注册请求返回 422 `VALIDATION_ERROR`，已下线的 `/api/v1/auth/totp/verify` 未登录返回 401 `UNAUTHENTICATED` 且不设置 `pms_mfa`；不创建账号、无副作用；自签名默认 `-k`，`SMOKE_INSECURE=0` 可校验证书 |
 | `init.sh` | 首次初始化：迁移、按 `ADMIN_EMAIL` 创建/定位管理员（无 TOTP、不生成二维码）、可选 `--demo` 示例数据；`--reset-password` 调用 `reset_password`。`--reset-totp` 已移除并明确非零失败 |
 | `backup.sh` | `pg_dump -Fc` 备份到 `BACKUP_DIR`（默认 `/opt/personal_management_system/backups`），文件 600、目录 700，按保留天数清理 |
-| `restore.sh` | 从备份恢复（必须 `--yes`）：停止 backend/nginx、重建数据库、`pg_restore`、启动并检查迁移；需匹配主密钥版本 |
-| `rollback.sh` | 回退上一提交并重建容器；**不回滚数据库迁移/数据**。`0003_remove_totp` 后回退代码必须先停机并恢复升级前数据库备份（主密钥版本匹配） |
+| `restore.sh` | 从备份恢复（必须 `--yes`）：停止 backend/nginx、重建数据库、`pg_restore`；默认随后启动并检查迁移/冒烟；`--no-start` 仅停止服务并恢复数据库，不启动、不迁移、不冒烟（回滚 0003 前先恢复旧备份用）；需匹配主密钥版本 |
+| `rollback.sh` | 回退上一提交（`HEAD~1`）并重建容器；**不回滚数据库迁移/数据**。回退 0003 之前版本不能直接运行本脚本：先 `restore.sh <升级前备份> --yes --no-start`，再切到旧提交并启动（主密钥版本匹配，详见 `docs/OPERATIONS.md` 第 8 节） |
 
 ## 目标机目录布局（/opt/personal_management_system）
 
@@ -45,7 +45,7 @@
 4. `bash deploy/smoke.sh`；HTTP 部署（`TLS_MODE=none`、`PUBLIC_URL=http://<host>:<port>`）会自动用 `http://127.0.0.1:${PUBLIC_PORT}` 冒烟。
 5. 公网访问：`https://<PUBLIC_HOST>:<PUBLIC_PORT>`（默认 18080，自签名需确认告警）或 `http://<PUBLIC_HOST>:<PUBLIC_PORT>`（`TLS_MODE=none`）；仅开放该端口到公网。登录页可注册新账号（注册成功后直接登录），所有账号（含管理员）均为邮箱 + 密码登录。
 
-> **升级已有部署前**请先执行 `bash deploy/backup.sh` 做数据库备份并离线保存匹配的 `VAULT_MASTER_KEY` 版本。`0002_multi_user` 把旧业务数据回填给管理员；`0003_remove_totp` 删除 `mfa_challenges` 表与 `users` 的 TOTP 列，删除的 TOTP 种子不可恢复，但用户 ID/邮箱/密码哈希、业务数据、提醒/通知/设置与保险库密文不变。既有管理员无需重新初始化，直接用原密码登录。`rollback.sh` 不回滚数据库；回退到 0003 之前版本前需停机并用升级前备份恢复数据库。
+> **升级已有部署前**请先执行 `bash deploy/backup.sh` 做数据库备份并离线保存匹配的 `VAULT_MASTER_KEY` 版本。`0002_multi_user` 把旧业务数据回填给管理员；`0003_remove_totp` 删除 `mfa_challenges` 表与 `users` 的 TOTP 列，删除的 TOTP 种子不可恢复，但用户 ID/邮箱/密码哈希、业务数据、提醒/通知/设置与保险库密文不变。既有管理员无需重新初始化，直接用原密码登录。`rollback.sh` 不回滚数据库且只回退一个提交；回退到 0003 之前版本须按 `docs/OPERATIONS.md` 第 8 节顺序执行：先 `restore.sh <升级前备份> --yes --no-start` 只恢复数据库（不启动 0003 代码、不执行迁移），再 `git reset --hard <目标旧提交>` 并 `docker compose up -d --build`，避免恢复后重放 0003。
 
 ## 重置密码与旧 TOTP 文件清理
 
@@ -70,7 +70,7 @@
 ## 约定与限制
 
 - 不在本目录写任何密码、令牌、私钥；`.env`、`certs/`、`.secrets/`、备份目录已加入 `.gitignore`。
-- `deploy.sh` 失败即非零退出；失败不自动回滚，由人工执行 `bash deploy/rollback.sh`（并视需要恢复数据库备份）。
+- `deploy.sh` 失败即非零退出；失败不自动回滚，由人工执行 `bash deploy/rollback.sh`（仅回退一个提交；跨多个提交或回退不兼容迁移须按 `docs/OPERATIONS.md` 第 8 节先恢复数据库备份再切换代码，并视需要恢复数据库备份）。
 - 修改端口需同步 `.env` 的 `PUBLIC_PORT`/`PUBLIC_URL`、安全组/防火墙、证书 SAN（删除旧 `deploy/certs/` 让 nginx 重新生成或重新申请）并重新部署。
 - `smoke.sh` 不创建账号、不修改管理员密码、不读写业务数据、不打印密钥；旧成功输出仍为 `smoke: OK`，任一检查失败非零退出。
 - SMTP / 飞书 / webhook 真实凭据仅由用户在部署时写入 `.env`，不提交仓库、不打印到日志。

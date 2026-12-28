@@ -90,6 +90,33 @@ describe('StepUpDialog', () => {
     wrapper.unmount()
   })
 
+  it('sends only one request when Enter/form submit fires while a request is pending', async () => {
+    let resolveFetch: ((value: Response) => void) | undefined
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const { wrapper } = mountDialog()
+    await flushPromises()
+    await findInput(wrapper, 'stepup-password').setValue('Strong-Password-123')
+    const form = wrapper.find('form')
+    expect(form.exists()).toBe(true)
+    // A single password input triggers native implicit form submission on Enter;
+    // repeated submit/keyup events before the request settles must be ignored.
+    await form.trigger('submit')
+    await findInput(wrapper, 'stepup-password').trigger('keyup', { key: 'Enter' })
+    await form.trigger('submit')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    resolveFetch?.(jsonResponse({ step_up_until: '2026-12-27T01:00:00Z' }))
+    await flushPromises()
+    expect(wrapper.emitted('success')).toHaveLength(1)
+    expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
   it('keeps the dialog and session on 400 STEP_UP_FAILED', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse(

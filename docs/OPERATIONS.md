@@ -100,6 +100,10 @@ bash deploy/backup.sh
   bash deploy/restore.sh /opt/personal_management_system/backups/pms-YYYYMMDDTHHMMSSZ.dump --yes
   bash deploy/smoke.sh
   ```
+  仅恢复数据库、不启动服务/不执行迁移/不跑冒烟时加 `--no-start`（用于回滚到旧迁移版本前先恢复旧备份，见第 8 节）：
+  ```bash
+  bash deploy/restore.sh /opt/personal_management_system/backups/pms-YYYYMMDDTHHMMSSZ.dump --yes --no-start
+  ```
 - **恢复条件**：必须使用与备份时匹配的 `VAULT_MASTER_KEY` / `VAULT_MASTER_KEY_VERSION`（以及轮换前的旧密钥，如果需要读旧备份）。密钥版本不匹配时保险库解密会失败（`VAULT_KEY_UNAVAILABLE`/`VAULT_DECRYPT_FAILED`），不会静默丢数据。
 - 恢复后验证：管理员邮箱 + 密码登录、保险库条目 reveal（需当前密码 step-up）、业务记录数量抽查。备份不用于 JSON 导出文件恢复（JSON 导出仅用于查看/迁移个人数据）。
 
@@ -125,7 +129,23 @@ bash deploy/backup.sh
 - `backend/alembic/versions/0001_initial.py` 已冻结为旧单用户 schema 快照（23 张表、约束/索引与 `pg_trgm`）；`0002_multi_user.py` 增量创建 `registration_attempts`、为 11 张表增加 `user_id` 并在单事务内回填旧数据、重建按用户唯一约束/主键/索引；`0003_remove_totp.py` 删除 `mfa_challenges` 表与 `users` 的 5 个 TOTP 列（顺序：先删表、再删列），在 PostgreSQL 事务中执行，失败整体回滚。
 - `0003_remove_totp` 不修改用户 ID/邮箱/密码哈希、业务数据归属、提醒/通知/设置、会话或保险库密文/DEK/nonce/key_version；既有管理员无需重新初始化/绑定，直接密码登录；旧 TOTP 种子被删除且不可恢复。既有有效会话不因迁移被撤销。
 - `0003_remove_totp` 的 `alembic downgrade` 仅用于开发/测试，会重建空的 TOTP 列与 `mfa_challenges` 表，无法恢复已删除的种子数据。
-- `rollback.sh` 只回退代码并重建容器，**不回滚数据库迁移/数据**。回退到 0003 之前版本前必须先停机并用 `restore.sh` 恢复升级前的数据库备份；否则旧代码依赖的 TOTP 列/表已不存在，服务无法正确运行。
+- `rollback.sh` 只回退代码一个提交（`HEAD~1`）并重建容器，**不回滚数据库迁移/数据**。只回退 0003 之后且数据库仍为 0003 的兼容提交时可直接运行 `bash deploy/rollback.sh`。
+- 回退到 0003 之前版本（或任何不兼容迁移之前）必须按以下顺序执行，否则恢复 0002 备份后当前 0003 代码会自动启动并执行 `alembic upgrade head`，把数据库重新升级到 0003：
+  1. 确认升级前备份与目标旧代码/旧迁移版本匹配，且 `VAULT_MASTER_KEY` / 版本与备份匹配；
+  2. 只恢复数据库、不启动当前代码：
+     ```bash
+     bash deploy/restore.sh /opt/personal_management_system/backups/pms-<升级前备份>.dump --yes --no-start
+     ```
+     该模式停止 backend/nginx、重建数据库并 `pg_restore`，跳过启动、`alembic upgrade head` 和冒烟；
+  3. 将代码切到目标旧提交（`rollback.sh` 每次只退一个提交，不能用它直接跨多个提交回退）。可用
+     `git -C /opt/personal_management_system/repo log --oneline -- backend/alembic/versions/0003_remove_totp.py`
+     找到引入 0003 的提交，目标为其父提交：
+     ```bash
+     TARGET_SHA="$(git -C /opt/personal_management_system/repo rev-parse <引入0003的提交>^)"
+     git -C /opt/personal_management_system/repo reset --hard "$TARGET_SHA"
+     ```
+  4. 启动旧版本并验证：`cd /opt/personal_management_system/repo/deploy && docker compose --env-file .env up -d --build`，等待 `db`/`backend`/`nginx` 健康，更新 `/opt/personal_management_system/.current_commit`，执行 `bash deploy/smoke.sh` 并抽查登录与数据。
+- 不要在恢复旧备份后先运行不带 `--no-start` 的 `restore.sh`：它会启动当前检出的 0003 后端并执行 `alembic upgrade head` 重放 0003；之后再切回 0002 代码会因数据库 revision `0003_remove_totp` 未知或缺少 TOTP 列/表而无法运行。
 - `.current_commit` 记录最近一次部署提交；健康接口与设置页显示版本/commit（非敏感）。
 
 ## 9. 安全边界与故障排查

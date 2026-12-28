@@ -13,8 +13,16 @@ function strongPassword(suffix = ''): string {
   return `E2E-Strong-Pass-2026!${suffix}`
 }
 
+async function expectNoDynamicCode(page: import('@playwright/test').Page) {
+  await expect(page.locator('body')).not.toContainText(/动态码|动态验证码|TOTP/i)
+}
+
 async function loginPasswordOnly(page: import('@playwright/test').Page, email: string, password: string) {
   await page.goto('/login')
+  await expect(page.getByTestId('login-email')).toBeVisible()
+  await expect(page.getByTestId('login-password')).toBeVisible()
+  await expect(page.locator('form input')).toHaveCount(2)
+  await expectNoDynamicCode(page)
   await page.getByTestId('login-email').fill(email)
   await page.getByTestId('login-password').fill(password)
   await page.getByTestId('login-submit').click()
@@ -51,7 +59,7 @@ test('register, password-only login, empty space, create a record, and logout', 
   // Registration directly establishes a session and enters the app.
   await expect(page).not.toHaveURL(/\/login/)
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByTestId('login-code')).toHaveCount(0)
+  await expectNoDynamicCode(page)
 
   const emptyBrands = await page.evaluate(async () => {
     const res = await fetch('/api/v1/brands')
@@ -82,7 +90,7 @@ test('register, password-only login, empty space, create a record, and logout', 
 
   await loginPasswordOnly(page, email, password)
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByTestId('login-code')).toHaveCount(0)
+  await expectNoDynamicCode(page)
 })
 
 test('shows clear errors for duplicate email, weak password, and wrong current password', async ({
@@ -196,7 +204,7 @@ test('admin password login works and does not see the new account data', async (
 
   await loginPasswordOnly(page, adminEmail, adminPassword)
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByTestId('login-code')).toHaveCount(0)
+  await expectNoDynamicCode(page)
   await page.goto('/wardrobe')
   await expect(page.getByText(otherBrand)).toHaveCount(0)
   const search = await page.evaluate(async (q) => {

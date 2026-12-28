@@ -102,7 +102,7 @@ describe('LoginView', () => {
       password: 'Strong-Password-123',
     })
     expect(routerState.replace).toHaveBeenCalledWith('/settings')
-    expect(wrapper.find('[data-testid="login-code"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/totp|动态码|验证器/i)
     const auth = useAuthStore(pinia)
     expect(auth.user?.email).toBe('user@example.invalid')
     wrapper.unmount()
@@ -121,7 +121,7 @@ describe('LoginView', () => {
     await wrapper.find('[data-testid="login-submit"]').trigger('click')
     await flushPromises()
     expect(fetchMock).toHaveBeenCalledTimes(1)
-    expect(wrapper.find('[data-testid="login-code"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/totp|动态码|验证器/i)
     expect(wrapper.find('[data-testid="login-verify"]').exists()).toBe(false)
     expect(routerState.replace).toHaveBeenCalledWith('/')
     expect(useAuthStore(pinia).user?.email).toBe('admin@pms.local')

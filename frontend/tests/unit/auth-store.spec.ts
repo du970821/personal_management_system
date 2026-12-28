@@ -67,7 +67,10 @@ describe('auth store', () => {
 
   it('changePassword uses the expected endpoint and body and keeps session state on failure', async () => {
     const auth = useAuthStore()
-    auth.applySession(session)
+    auth.applySession({
+      ...session,
+      session: { ...session.session, step_up_until: '2026-12-27T01:00:00Z' },
+    })
     mocks.api.mockResolvedValueOnce({ changed: true, revoked_other_sessions: 2 })
     const result = await auth.changePassword('Old-Password-123', 'New-Password-123')
     expect(mocks.api).toHaveBeenCalledWith('/auth/change-password', {
@@ -76,6 +79,7 @@ describe('auth store', () => {
     })
     expect(result).toEqual({ changed: true, revoked_other_sessions: 2 })
     expect(auth.user?.email).toBe('user@example.invalid')
+    expect(auth.session?.step_up_until).toBeNull()
 
     mocks.api.mockRejectedValueOnce(Object.assign(new Error('当前密码不正确'), { status: 400 }))
     await expect(auth.changePassword('wrong', 'New-Password-123')).rejects.toThrow('当前密码不正确')

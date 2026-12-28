@@ -98,13 +98,13 @@ bash smoke.sh
 - **升级前先执行 `bash deploy/backup.sh` 做数据库备份，并离线备份 `VAULT_MASTER_KEY` 与版本号。**
 - 容器启动自动执行 `alembic upgrade head`：`0002_multi_user` 把旧单用户库业务数据回填给管理员；`0003_remove_totp` 删除 `mfa_challenges` 表与 `users` 的 5 个 TOTP 列，**不修改**用户 ID/邮箱/密码哈希、业务数据、提醒/通知/设置或保险库密文/DEK/nonce。既有管理员无需重新初始化或绑定，直接用原密码登录。
 - `0003_remove_totp` 删除的 TOTP 种子不可恢复（旧验证器随之失效，属需求目标）。`alembic downgrade` 仅用于开发/测试，会重建空的 TOTP 列/表但无法恢复种子。
-- `deploy/rollback.sh` 只回退代码并重建容器，不回滚数据库；回滚到 0003 之前版本前必须先停机并用升级前备份恢复数据库（且主密钥版本匹配），详见 `deploy/README.md` 与 `docs/OPERATIONS.md`。
+- `deploy/rollback.sh` 只回退代码一个提交（`HEAD~1`）并重建容器，不回滚数据库；回滚到 0003 之前版本须按 `docs/OPERATIONS.md` 第 8 节顺序执行：先用 `deploy/restore.sh <升级前备份> --yes --no-start` 只恢复数据库（不启动 0003 代码、不迁移），再切到目标旧提交并 `docker compose up -d --build`（主密钥版本需匹配），避免恢复后 0003 代码自动启动重放迁移。
 - 部署契约不变：`deploy/deploy.sh`、`deploy/smoke.sh`、`deploy/rollback.sh` 调用参数/环境变量名/端口/服务拓扑保持；`deploy/.env.example` 未新增必填项，旧 `.env` 中已移除的 `MFA_CHALLENGE_TTL_SECONDS` / `TOTP_ISSUER` 会被忽略。
 
 ## 运维与安全要点
 
 - 主密钥 `VAULT_MASTER_KEY` 仅用于保险库信封加密，必须与数据库备份分开离线保存；丢失后仅保险库密文永久无法恢复，其他业务数据不受影响。
-- 数据库备份 `deploy/backup.sh` 不包含主密钥；恢复 `deploy/restore.sh <backup> --yes` 需使用匹配的主密钥版本。
+- 数据库备份 `deploy/backup.sh` 不包含主密钥；恢复 `deploy/restore.sh <backup> --yes` 需使用匹配的主密钥版本；仅恢复数据库不启动服务用 `--no-start`。
 - 所有用户登录为密码单因子（已接受需求决策）；保险库等敏感操作通过当前密码 step-up 保护，不等价于多因素认证；保留强密码策略、Argon2id、登录/注册/改密/step-up/reveal 限速、会话超时、HttpOnly/CSRF/同源校验。
 - 注册不验证邮箱归属；通过限速、强密码、审计与后续可扩展验证缓解，详见 `docs/SECURITY.md`。
 - SMTP/飞书/webhook 凭据是部署级全局配置；多用户同时启用同一外部渠道时消息发送到该部署配置的目标地址，但站内通知、提醒作业与 API 数据仍按用户隔离。

@@ -3,6 +3,7 @@ import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/api/http'
+import { useIsMobile } from '@/composables/useIsMobile'
 
 const props = defineProps<{ modelValue: boolean }>()
 const emit = defineEmits<{
@@ -11,6 +12,7 @@ const emit = defineEmits<{
 }>()
 
 const auth = useAuthStore()
+const { isMobile } = useIsMobile()
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -57,7 +59,7 @@ function close() {
   <el-dialog
     :model-value="props.modelValue"
     title="敏感操作重新验证"
-    width="420px"
+    :width="isMobile ? 'calc(100vw - 24px)' : '420px'"
     append-to-body
     :close-on-click-modal="false"
     @update:model-value="(v: boolean) => { if (!v) close() }"

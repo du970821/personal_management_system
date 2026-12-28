@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError, api, errorMessage, queryString } from '@/api/http'
@@ -17,7 +16,6 @@ import {
   parseRemindDays,
 } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<Subscription[]>([])
 const total = ref(0)
@@ -281,7 +279,7 @@ onMounted(async () => {
           <el-table-column label="标签" min-width="110">
             <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="操作" width="320" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="320">
             <template #default="{ row }">
               <FavoriteButton entity-type="subscription" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <el-button size="small" @click="openDetail(row)">详情</el-button>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -10,7 +9,6 @@ import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { ASSET_STATUS_LABELS, parseRemindDays } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<Asset[]>([])
 const total = ref(0)
@@ -197,7 +195,7 @@ onMounted(async () => {
           <el-table-column label="存放位置" width="110"><template #default="{ row }">{{ row.location || '-' }}</template></el-table-column>
           <el-table-column label="状态" width="90"><template #default="{ row }">{{ ASSET_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
           <el-table-column label="提醒" width="80"><template #default="{ row }">{{ row.reminders_enabled ? '开启' : '关闭' }}</template></el-table-column>
-          <el-table-column label="操作" width="240" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="240">
             <template #default="{ row }">
               <FavoriteButton entity-type="asset" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <el-button size="small" @click="openEdit(row)">编辑</el-button>

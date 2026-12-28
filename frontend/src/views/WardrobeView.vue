@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -10,7 +9,6 @@ import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { CATEGORY_LABELS, FIT_LABELS, formatMoney, isHttpUrl } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<Brand[]>([])
 const total = ref(0)
@@ -285,7 +283,7 @@ onMounted(async () => {
               <el-tag v-for="tag in row.tags" :key="tag.id" size="small" :color="tag.color" effect="plain">{{ tag.name }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="270" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="270">
             <template #default="{ row }">
               <FavoriteButton :entity-type="'brand'" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => onFavoriteChanged(row, v)" />
               <el-button size="small" @click="openDetail(row)">尺码/店铺</el-button>

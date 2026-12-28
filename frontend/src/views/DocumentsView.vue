@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -10,7 +9,6 @@ import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { DOC_TYPE_LABELS, parseRemindDays } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<DocumentItem[]>([])
 const total = ref(0)
@@ -166,7 +164,7 @@ onMounted(async () => {
           <el-table-column prop="expires_on" label="到期日" width="120" />
           <el-table-column prop="location" label="存放位置" width="120" />
           <el-table-column label="提醒" width="80"><template #default="{ row }">{{ row.reminders_enabled ? '开启' : '关闭' }}</template></el-table-column>
-          <el-table-column label="操作" width="240" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="240">
             <template #default="{ row }">
               <FavoriteButton entity-type="document" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <el-button size="small" @click="openEdit(row)">编辑</el-button>

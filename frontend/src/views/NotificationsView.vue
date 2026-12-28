@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -14,7 +13,6 @@ import {
   formatDateTime,
 } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const router = useRouter()
 const notificationsStore = useNotificationsStore()
@@ -169,7 +167,7 @@ onMounted(async () => {
               <el-table-column label="状态" width="90"><template #default="{ row }">{{ REMINDER_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
               <el-table-column label="尝试" width="80"><template #default="{ row }">{{ row.attempts }} / {{ row.max_attempts }}</template></el-table-column>
               <el-table-column label="最后错误" min-width="150"><template #default="{ row }"><span class="danger-text">{{ row.last_error || '' }}</span></template></el-table-column>
-              <el-table-column label="操作" width="100" :fixed="isMobile ? false : 'right'">
+              <el-table-column label="操作" width="100">
                 <template #default="{ row }">
                   <el-button v-if="row.status === 'failed'" size="small" type="primary" @click="retryJob(row)">重试</el-button>
                 </template>

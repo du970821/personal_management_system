@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
           <el-table-column label="最近查看" class-name="numeric-cell" width="160">
             <template #default="{ row }">{{ formatDateTime(row.last_revealed_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="340" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="340">
             <template #default="{ row }">
               <div class="row-actions">
                 <FavoriteButton entity-type="vault_item" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
@@ -392,7 +392,7 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog :model-value="revealVisible" title="密钥明文（仅内存显示）" width="580px" :close-on-click-modal="false" @update:model-value="onRevealDialogVisible">
+    <el-dialog :model-value="revealVisible" title="密钥明文（仅内存显示）" :width="isMobile ? 'calc(100vw - 24px)' : '580px'" :close-on-click-modal="false" @update:model-value="onRevealDialogVisible">
       <template v-if="revealData">
         <el-alert type="warning" :closable="false" show-icon :title="`将在 ${countdown} 秒后自动隐藏；关闭弹窗、切换页面或隐藏窗口会立即清空。`" class="mb" />
         <el-alert v-if="copyFailed" type="error" :closable="false" show-icon class="mb" title="复制失败，请选择上方明文手动复制。" />

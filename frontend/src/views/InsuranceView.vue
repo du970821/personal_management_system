@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -10,7 +9,6 @@ import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { formatMoney, parseRemindDays } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<InsurancePolicy[]>([])
 const total = ref(0)
@@ -167,7 +165,7 @@ onMounted(async () => {
           <el-table-column prop="expires_on" label="到期日" width="120" />
           <el-table-column label="保费" class-name="numeric-cell" width="120"><template #default="{ row }">{{ formatMoney(row.premium, row.currency) }}</template></el-table-column>
           <el-table-column prop="location" label="存放位置" width="110" />
-          <el-table-column label="操作" width="240" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="240">
             <template #default="{ row }">
               <FavoriteButton entity-type="insurance" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <el-button size="small" @click="openEdit(row)">编辑</el-button>

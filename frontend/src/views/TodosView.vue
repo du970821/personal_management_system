@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -10,7 +9,6 @@ import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { TODO_STATUS_LABELS, formatDateTime } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<Todo[]>([])
 const total = ref(0)
@@ -172,7 +170,7 @@ onMounted(async () => {
           <el-table-column label="提醒时间" width="170"><template #default="{ row }">{{ formatDateTime(row.remind_at) }}</template></el-table-column>
           <el-table-column prop="priority" label="优先级" width="80" />
           <el-table-column label="状态" width="90"><template #default="{ row }">{{ TODO_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
-          <el-table-column label="操作" width="350" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="350">
             <template #default="{ row }">
               <FavoriteButton entity-type="todo" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <el-button v-if="row.status === 'open'" size="small" type="success" @click="setStatus(row, 'done')">完成</el-button>

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
 import PageError from '@/components/PageError.vue'
-import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -10,7 +9,6 @@ import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { CATEGORY_LABELS, formatMoney, isHttpUrl } from '@/utils/format'
 
-const { isMobile } = useIsMobile()
 
 const items = ref<Purchase[]>([])
 const total = ref(0)
@@ -229,7 +227,7 @@ onMounted(async () => {
           <el-table-column label="标签" min-width="120">
             <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="操作" width="250" :fixed="isMobile ? false : 'right'">
+          <el-table-column label="操作" width="250">
             <template #default="{ row }">
               <FavoriteButton entity-type="purchase" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <a v-if="isHttpUrl(row.source_url)" :href="row.source_url" target="_blank" rel="noopener noreferrer" class="link-btn">链接</a>

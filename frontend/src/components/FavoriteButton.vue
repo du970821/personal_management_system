@@ -28,12 +28,13 @@ async function toggle() {
   <el-button
     circle
     size="small"
+    class="favorite-button"
     :loading="loading"
     :title="props.favorite ? '取消收藏' : '收藏'"
     :aria-label="props.favorite ? '取消收藏' : '收藏'"
     :aria-pressed="props.favorite"
     @click.stop="toggle"
   >
-    {{ props.favorite ? '★' : '☆' }}
+    <span aria-hidden="true">{{ props.favorite ? '★' : '☆' }}</span>
   </el-button>
 </template>

@@ -152,3 +152,28 @@ export function isHttpUrl(value: string | null | undefined): boolean {
     return false
   }
 }
+
+export function daysUntilDate(value: string | null | undefined): number | null {
+  if (!value) return null
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
+  if (!match) return null
+  const target = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+  if (Number.isNaN(target.getTime())) return null
+  const today = new Date()
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  return Math.round((target.getTime() - start.getTime()) / 86400000)
+}
+
+export function dueTone(days: number | null): 'ok' | 'warn' | 'danger' | 'neutral' {
+  if (days === null) return 'neutral'
+  if (days < 0) return 'danger'
+  if (days <= 7) return 'warn'
+  return 'ok'
+}
+
+export function dueText(days: number | null): string {
+  if (days === null) return '未设置'
+  if (days < 0) return `已逾期 ${Math.abs(days)} 天`
+  if (days === 0) return '今天'
+  return `${days} 天后`
+}

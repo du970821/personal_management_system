@@ -97,6 +97,7 @@ describe('SettingsView change password', () => {
     mocks.api.mockReset()
     mocks.routerPush.mockReset()
     mocks.routerReplace.mockReset()
+    localStorage.clear()
   })
 
   afterEach(() => {
@@ -188,6 +189,23 @@ describe('SettingsView change password', () => {
     const submit = wrapper.find('[data-testid="change-password-submit"]')
     expect(submit.text()).toContain('7')
     expect(submit.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('switches appearance preference from settings and persists to localStorage', async () => {
+    const { wrapper } = await mountSettings()
+    await wrapper.find('[data-testid="theme-pref-dark"]').trigger('click')
+    expect(localStorage.getItem('pms.theme')).toBe('dark')
+    expect(wrapper.find('[data-testid="theme-pref-dark"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-testid="theme-current"]').text()).toContain('当前：深色')
+
+    await wrapper.find('[data-testid="theme-pref-system"]').trigger('click')
+    expect(localStorage.getItem('pms.theme')).toBe('system')
+    expect(wrapper.find('[data-testid="theme-pref-system"]').attributes('aria-checked')).toBe('true')
+    expect(wrapper.find('[data-testid="theme-current"]').text()).toContain('跟随系统')
+
+    await wrapper.find('[data-testid="theme-pref-light"]').trigger('click')
+    expect(localStorage.getItem('pms.theme')).toBe('light')
     wrapper.unmount()
   })
 

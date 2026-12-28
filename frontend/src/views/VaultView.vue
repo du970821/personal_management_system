@@ -1,17 +1,25 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
 import type { PageResult, Tag, VaultItemPublic, VaultReveal } from '@/api/types'
+import { useDashboardStore } from '@/stores/dashboard'
+import { useNewQuery } from '@/composables/useNewQuery'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import PageError from '@/components/PageError.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ListSkeleton from '@/components/ListSkeleton.vue'
+import FilterBar from '@/components/FilterBar.vue'
+import StatusPill from '@/components/StatusPill.vue'
+import TagChip from '@/components/TagChip.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { useIsMobile } from '@/composables/useIsMobile'
 import { copyText } from '@/utils/clipboard'
 import { ITEM_TYPE_LABELS, formatDateTime } from '@/utils/format'
 
+const dashboard = useDashboardStore()
 const { isMobile } = useIsMobile()
 
 const items = ref<VaultItemPublic[]>([])
@@ -19,6 +27,7 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const loading = ref(false)
+const loaded = ref(false)
 const error = ref('')
 const tags = ref<Tag[]>([])
 const query = reactive({ q: '', item_type: '', favorite: false, tag_id: '' })
@@ -47,6 +56,10 @@ let countdownTimer: number | null = null
 const tagDialogVisible = ref(false)
 const tagTarget = ref<VaultItemPublic | null>(null)
 
+const hasFilters = computed(
+  () => !!query.q.trim() || !!query.item_type || !!query.tag_id || query.favorite,
+)
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -68,6 +81,7 @@ async function load() {
     error.value = errorMessage(err)
   } finally {
     loading.value = false
+    loaded.value = true
   }
 }
 
@@ -79,9 +93,29 @@ async function loadTags() {
   }
 }
 
+function search() {
+  page.value = 1
+  void load()
+}
+
+function resetFilters() {
+  query.q = ''
+  query.item_type = ''
+  query.tag_id = ''
+  query.favorite = false
+  search()
+}
+
 function openCreate() {
   editingId.value = null
-  Object.assign(form, { name: '', item_type: 'api_key', account_label: '', url: '', secret: '', note: '' })
+  Object.assign(form, {
+    name: '',
+    item_type: 'api_key',
+    account_label: '',
+    url: '',
+    secret: '',
+    note: '',
+  })
   showSecretInput.value = false
   dialogVisible.value = true
 }
@@ -140,6 +174,7 @@ async function save() {
     form.note = ''
     dialogVisible.value = false
     await load()
+    void dashboard.refresh(true)
   } catch (err) {
     ElMessage.error(errorMessage(err))
   } finally {
@@ -157,6 +192,7 @@ async function remove(item: VaultItemPublic) {
     await api(`/vault/items/${item.id}`, { method: 'DELETE' })
     ElMessage.success('已删除')
     await load()
+    void dashboard.refresh(true)
   } catch (err) {
     ElMessage.error(errorMessage(err))
   }
@@ -273,6 +309,8 @@ function openTag(item: VaultItemPublic) {
   tagDialogVisible.value = true
 }
 
+useNewQuery(openCreate)
+
 onBeforeRouteLeave(() => {
   closeReveal()
 })
@@ -291,7 +329,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="page">
     <PageHeader title="密钥保险库" description="查看或复制密钥需要重新输入当前密码，授权 5 分钟内有效；明文仅内存展示并 30 秒自动隐藏。">
-      <el-button type="primary" @click="openCreate">新增密钥</el-button>
+      <el-button class="btn--tonal" @click="openCreate">新增密钥</el-button>
     </PageHeader>
     <el-alert
       type="warning"
@@ -299,8 +337,8 @@ onBeforeUnmount(() => {
       show-icon
       title="名称、账号标签、URL 为公开元数据，请勿把密钥写在这些字段。密钥本体与加密备注使用 AES-256-GCM 信封加密存储。"
     />
-    <div class="toolbar">
-      <el-input v-model="query.q" placeholder="搜索名称/账号/URL（不含密钥）" clearable aria-label="搜索保险库" @keyup.enter="load" />
+    <FilterBar label="筛选保险库">
+      <el-input v-model="query.q" placeholder="搜索名称/账号/URL（不含密钥）" clearable aria-label="搜索保险库" @keyup.enter="search" />
       <el-select v-model="query.item_type" placeholder="类型" clearable aria-label="类型筛选">
         <el-option v-for="(label, key) in ITEM_TYPE_LABELS" :key="key" :label="label" :value="key" />
       </el-select>
@@ -308,83 +346,104 @@ onBeforeUnmount(() => {
         <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
       </el-select>
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
-      <el-button type="primary" @click="page = 1; load()">查询</el-button>
-    </div>
+      <el-button @click="search">查询</el-button>
+      <el-button @click="resetFilters">重置</el-button>
+    </FilterBar>
     <PageError :message="error" @retry="load" />
     <el-card>
-      <div class="table-wrap">
-        <el-table v-loading="loading" :data="items" stripe>
-          <el-table-column prop="name" label="名称" min-width="120" />
-          <el-table-column label="类型" width="90">
-            <template #default="{ row }">{{ ITEM_TYPE_LABELS[row.item_type] || row.item_type }}</template>
-          </el-table-column>
-          <el-table-column prop="account_label" label="账号标签" min-width="120" />
-          <el-table-column label="URL" min-width="100">
-            <template #default="{ row }"><span class="hint">{{ row.url || '-' }}</span></template>
-          </el-table-column>
-          <el-table-column label="备注" width="64">
-            <template #default="{ row }">{{ row.has_note ? '有' : '无' }}</template>
-          </el-table-column>
-          <el-table-column prop="key_version" label="密钥版本" class-name="numeric-cell" width="88" />
-          <el-table-column label="最近查看" class-name="numeric-cell" width="140">
-            <template #default="{ row }">{{ formatDateTime(row.last_revealed_at) }}</template>
-          </el-table-column>
-          <el-table-column label="操作" width="340">
-            <template #default="{ row }">
-              <div class="row-actions">
-                <FavoriteButton entity-type="vault_item" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-                <el-button size="small" @click="reveal(row)">查看</el-button>
-                <el-button size="small" @click="copySecret(row)">复制</el-button>
-                <el-button size="small" @click="openEdit(row)">编辑</el-button>
-                <el-button size="small" @click="openTag(row)">标签</el-button>
-                <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-              </div>
+      <ListSkeleton v-if="loading && !loaded" :rows="4" />
+      <template v-else>
+        <div class="table-wrap">
+          <el-table v-loading="loading" :data="items" stripe>
+            <el-table-column prop="name" label="名称" min-width="130" />
+            <el-table-column label="类型" width="100">
+              <template #default="{ row }">
+                <StatusPill tone="info" :label="ITEM_TYPE_LABELS[row.item_type] || row.item_type" />
+              </template>
+            </el-table-column>
+            <el-table-column prop="account_label" label="账号标签" min-width="120" />
+            <el-table-column label="URL" min-width="110">
+              <template #default="{ row }"><span class="hint">{{ row.url || '-' }}</span></template>
+            </el-table-column>
+            <el-table-column label="备注" width="64">
+              <template #default="{ row }">{{ row.has_note ? '有' : '无' }}</template>
+            </el-table-column>
+            <el-table-column prop="key_version" label="密钥版本" class-name="numeric-cell" width="88" />
+            <el-table-column label="最近查看" class-name="numeric-cell" width="150">
+              <template #default="{ row }">{{ formatDateTime(row.last_revealed_at) }}</template>
+            </el-table-column>
+            <el-table-column label="标签" min-width="110">
+              <template #default="{ row }">
+                <TagChip v-for="tag in row.tags" :key="tag.id" :name="tag.name" :color="tag.color" />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="350">
+              <template #default="{ row }">
+                <div class="row-actions">
+                  <FavoriteButton entity-type="vault_item" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+                  <el-button size="small" @click="reveal(row)">查看</el-button>
+                  <el-button size="small" @click="copySecret(row)">复制</el-button>
+                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
+                  <el-button size="small" @click="openTag(row)">标签</el-button>
+                  <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+                </div>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <EmptyState
+                :title="hasFilters ? '没有符合条件的记录' : '还没有保险库条目'"
+                :description="hasFilters ? '试试调整筛选条件或清空筛选。' : '安全保存 API Key、账号密码、SSH 私钥与恢复码。'"
+                icon="lock"
+              >
+                <el-button v-if="hasFilters" @click="resetFilters">清空筛选</el-button>
+                <el-button v-else class="btn--tonal" @click="openCreate">添加第一个密钥</el-button>
+              </EmptyState>
             </template>
-          </el-table-column>
-          <template #empty>
-            <el-empty description="暂无保险库条目" :image-size="80">
-              <el-button type="primary" @click="openCreate">新增密钥</el-button>
-            </el-empty>
-          </template>
-        </el-table>
-      </div>
-      <div class="table-scroll-hint">左右滑动查看全部列</div>
-      <div class="pagination-row">
-        <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
-      </div>
+          </el-table>
+        </div>
+        <div class="table-scroll-hint">左右滑动查看全部列</div>
+        <div class="pagination-row">
+          <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
+        </div>
+      </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑保险库条目' : '新增保险库条目'" width="560px" @closed="onFormClosed">
       <el-form label-position="top" autocomplete="off">
-        <div class="form-grid">
-          <el-form-item label="名称"><el-input v-model="form.name" maxlength="120" autocomplete="off" /></el-form-item>
-          <el-form-item label="类型">
-            <el-select v-model="form.item_type" class="w-100">
-              <el-option v-for="(label, key) in ITEM_TYPE_LABELS" :key="key" :label="label" :value="key" />
-            </el-select>
+        <section class="form-section">
+          <h4 class="form-section-title">公开元数据</h4>
+          <p class="form-section-help">名称、账号标签、URL 会以明文保存，请勿填写密钥。</p>
+          <div class="form-grid">
+            <el-form-item label="名称"><el-input v-model="form.name" maxlength="120" autocomplete="off" /></el-form-item>
+            <el-form-item label="类型">
+              <el-select v-model="form.item_type" class="w-100">
+                <el-option v-for="(label, key) in ITEM_TYPE_LABELS" :key="key" :label="label" :value="key" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="账号标签（公开元数据）"><el-input v-model="form.account_label" maxlength="200" autocomplete="off" /></el-form-item>
+            <el-form-item label="URL（公开元数据）"><el-input v-model="form.url" placeholder="https://..." autocomplete="off" /></el-form-item>
+          </div>
+        </section>
+        <section class="form-section">
+          <h4 class="form-section-title">加密内容</h4>
+          <el-form-item :label="editingId ? '密钥本体（留空表示不修改）' : '密钥本体'">
+            <el-input
+              v-model="form.secret"
+              :type="showSecretInput ? 'text' : 'password'"
+              show-password
+              autocomplete="off"
+              spellcheck="false"
+              inputmode="text"
+              :rows="4"
+              :placeholder="editingId ? '留空保持不变' : 'API Key / 密码 / SSH 私钥 / 恢复码等'"
+              @update:model-value="showSecretInput = false"
+            />
           </el-form-item>
-        </div>
-        <div class="form-grid">
-          <el-form-item label="账号标签（公开元数据）"><el-input v-model="form.account_label" maxlength="200" autocomplete="off" /></el-form-item>
-          <el-form-item label="URL（公开元数据）"><el-input v-model="form.url" placeholder="https://..." autocomplete="off" /></el-form-item>
-        </div>
-        <el-form-item :label="editingId ? '密钥本体（留空表示不修改）' : '密钥本体'">
-          <el-input
-            v-model="form.secret"
-            :type="showSecretInput ? 'text' : 'password'"
-            show-password
-            autocomplete="off"
-            spellcheck="false"
-            inputmode="text"
-            :rows="4"
-            :placeholder="editingId ? '留空保持不变' : 'API Key / 密码 / SSH 私钥 / 恢复码等'"
-            @update:model-value="showSecretInput = false"
-          />
-        </el-form-item>
-        <el-form-item :label="editingId ? '加密备注（留空表示不修改）' : '加密备注（可选）'">
-          <el-input v-model="form.note" type="textarea" autocomplete="off" maxlength="5000" />
-        </el-form-item>
-        <p class="hint">密钥本体和备注将加密入库；保存/修改密钥或删除时需要重新输入当前密码。</p>
+          <el-form-item :label="editingId ? '加密备注（留空表示不修改）' : '加密备注（可选）'">
+            <el-input v-model="form.note" type="textarea" autocomplete="off" maxlength="5000" />
+          </el-form-item>
+          <p class="hint">密钥本体和备注将加密入库；保存/修改密钥或删除时需要重新输入当前密码。</p>
+        </section>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -392,7 +451,13 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog :model-value="revealVisible" title="密钥明文（仅内存显示）" :width="isMobile ? 'calc(100vw - 24px)' : '580px'" :close-on-click-modal="false" @update:model-value="onRevealDialogVisible">
+    <el-dialog
+      :model-value="revealVisible"
+      title="密钥明文（仅内存显示）"
+      :width="isMobile ? 'calc(100vw - 24px)' : '580px'"
+      :close-on-click-modal="false"
+      @update:model-value="onRevealDialogVisible"
+    >
       <template v-if="revealData">
         <el-alert type="warning" :closable="false" show-icon :title="`将在 ${countdown} 秒后自动隐藏；关闭弹窗、切换页面或隐藏窗口会立即清空。`" class="mb" />
         <el-alert v-if="copyFailed" type="error" :closable="false" show-icon class="mb" title="复制失败，请选择上方明文手动复制。" />
@@ -428,15 +493,15 @@ onBeforeUnmount(() => {
   min-height: 150px;
   max-height: 260px;
   resize: vertical;
-  background: var(--pms-surface-muted);
-  border: 1px solid var(--pms-border);
+  background: var(--pms-secret-bg);
+  border: 1px solid var(--pms-control-border);
   border-radius: var(--pms-radius-control);
   padding: 12px;
   white-space: pre-wrap;
   word-break: break-all;
   overflow: auto;
   color: var(--pms-text);
-  font-size: 13px;
+  font-size: var(--pms-fs-13);
   line-height: 1.6;
 }
 

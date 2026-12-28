@@ -11,6 +11,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(),
+  useRoute: () => ({ path: '/vault', query: {} }),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
 
 vi.mock('@/api/http', async (importOriginal) => {

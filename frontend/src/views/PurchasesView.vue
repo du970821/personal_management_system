@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import PageHeader from '@/components/PageHeader.vue'
-import PageError from '@/components/PageError.vue'
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
 import type { Brand, PageResult, Purchase, Tag } from '@/api/types'
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import ListSkeleton from '@/components/ListSkeleton.vue'
+import FilterBar from '@/components/FilterBar.vue'
+import TagChip from '@/components/TagChip.vue'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { CATEGORY_LABELS, formatMoney, isHttpUrl } from '@/utils/format'
-
 
 const items = ref<Purchase[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
 const loading = ref(false)
+const loaded = ref(false)
 const error = ref('')
 const brands = ref<Brand[]>([])
 const tags = ref<Tag[]>([])
@@ -38,6 +42,17 @@ const form = reactive({
 const saving = ref(false)
 const tagDialogVisible = ref(false)
 const tagTarget = ref<Purchase | null>(null)
+
+const hasFilters = computed(
+  () =>
+    !!query.q.trim() ||
+    !!query.brand_id ||
+    !!query.category ||
+    !!query.tag_id ||
+    query.favorite ||
+    !!query.purchased_from ||
+    !!query.purchased_to,
+)
 
 async function load() {
   loading.value = true
@@ -63,6 +78,7 @@ async function load() {
     error.value = errorMessage(err)
   } finally {
     loading.value = false
+    loaded.value = true
   }
 }
 
@@ -77,6 +93,24 @@ async function loadRefs() {
   } catch {
     // non-fatal
   }
+}
+
+function search() {
+  page.value = 1
+  void load()
+}
+
+function resetFilters() {
+  Object.assign(query, {
+    q: '',
+    brand_id: '',
+    category: '',
+    favorite: false,
+    tag_id: '',
+    purchased_from: '',
+    purchased_to: '',
+  })
+  search()
 }
 
 function openCreate() {
@@ -191,88 +225,118 @@ onMounted(async () => {
 <template>
   <div class="page">
     <PageHeader title="购买记录" description="记录每次购买、尺码与合身评价">
-  <el-button type="primary" @click="openCreate">新增购买</el-button>
+      <el-button class="btn--tonal" @click="openCreate">新增购买</el-button>
     </PageHeader>
     <p class="hint">购买尺码保存为历史快照；之后修改品牌常穿尺码不会影响已有购买记录。</p>
-    <div class="toolbar">
-      <el-input v-model="query.q" placeholder="搜索商品/备注" clearable @keyup.enter="load" />
-      <el-select v-model="query.brand_id" placeholder="品牌" clearable filterable>
+    <FilterBar label="筛选购买记录">
+      <el-input v-model="query.q" placeholder="搜索商品/备注" clearable aria-label="搜索购买记录" @keyup.enter="search" />
+      <el-select v-model="query.brand_id" placeholder="品牌" clearable filterable aria-label="品牌筛选">
         <el-option v-for="b in brands" :key="b.id" :label="b.name" :value="b.id" />
       </el-select>
-      <el-select v-model="query.category" placeholder="品类" clearable>
+      <el-select v-model="query.category" placeholder="品类" clearable aria-label="品类筛选">
         <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="label" :value="key" />
       </el-select>
       <el-date-picker v-model="query.purchased_from" type="date" placeholder="起始日期" value-format="YYYY-MM-DD" />
       <el-date-picker v-model="query.purchased_to" type="date" placeholder="结束日期" value-format="YYYY-MM-DD" />
-      <el-select v-model="query.tag_id" placeholder="标签" clearable>
+      <el-select v-model="query.tag_id" placeholder="标签" clearable aria-label="标签筛选">
         <el-option v-for="tag in tags" :key="tag.id" :label="tag.name" :value="tag.id" />
       </el-select>
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
-      <el-button @click="page = 1; load()">查询</el-button>
-    </div>
+      <el-button @click="search">查询</el-button>
+      <el-button @click="resetFilters">重置</el-button>
+    </FilterBar>
     <PageError :message="error" @retry="load" />
     <el-card>
-      <div class="table-wrap">
-        <el-table v-loading="loading" :data="items" stripe>
-          <el-table-column label="商品" min-width="150">
-            <template #default="{ row }">
-              <strong>{{ row.item_name }}</strong>
-              <div class="hint">{{ row.brand_name }} · {{ CATEGORY_LABELS[row.category] || row.category }}</div>
+      <ListSkeleton v-if="loading && !loaded" :rows="4" />
+      <template v-else>
+        <div class="table-wrap">
+          <el-table v-loading="loading" :data="items" stripe>
+            <el-table-column label="商品" min-width="150">
+              <template #default="{ row }">
+                <strong>{{ row.item_name }}</strong>
+                <div class="hint">{{ row.brand_name }} · {{ CATEGORY_LABELS[row.category] || row.category }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column prop="size_label" label="购买尺码" width="100" />
+            <el-table-column label="价格" class-name="numeric-cell" width="120">
+              <template #default="{ row }">{{ formatMoney(row.price, row.currency) }}</template>
+            </el-table-column>
+            <el-table-column prop="purchased_at" label="购买日期" width="120" />
+            <el-table-column label="合身评价" width="120">
+              <template #default="{ row }">{{ row.fit_rating ? `${row.fit_rating} / 5` : '-' }}</template>
+            </el-table-column>
+            <el-table-column label="标签" min-width="120">
+              <template #default="{ row }">
+                <TagChip v-for="tag in row.tags" :key="tag.id" :name="tag.name" :color="tag.color" />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="260">
+              <template #default="{ row }">
+                <div class="row-actions">
+                  <FavoriteButton entity-type="purchase" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+                  <a v-if="isHttpUrl(row.source_url)" :href="row.source_url" target="_blank" rel="noopener noreferrer" class="link-btn">链接</a>
+                  <el-button size="small" @click="openEdit(row)">编辑</el-button>
+                  <el-button size="small" @click="openTag(row)">标签</el-button>
+                  <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+                </div>
+              </template>
+            </el-table-column>
+            <template #empty>
+              <EmptyState
+                :title="hasFilters ? '没有符合条件的记录' : '还没有购买记录'"
+                :description="hasFilters ? '试试调整筛选条件或清空筛选。' : '记录每次购买、尺码快照与合身评价。'"
+                icon="bag"
+              >
+                <el-button v-if="hasFilters" @click="resetFilters">清空筛选</el-button>
+                <el-button v-else class="btn--tonal" @click="openCreate">添加第一条购买</el-button>
+              </EmptyState>
             </template>
-          </el-table-column>
-          <el-table-column prop="size_label" label="购买尺码" width="100" />
-          <el-table-column label="价格" class-name="numeric-cell" width="120"><template #default="{ row }">{{ formatMoney(row.price, row.currency) }}</template></el-table-column>
-          <el-table-column prop="purchased_at" label="购买日期" width="120" />
-          <el-table-column label="合身评价" width="120"><template #default="{ row }">{{ row.fit_rating ? `${row.fit_rating} / 5` : '-' }}</template></el-table-column>
-          <el-table-column label="标签" min-width="120">
-            <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
-          </el-table-column>
-          <el-table-column label="操作" width="250">
-            <template #default="{ row }">
-              <FavoriteButton entity-type="purchase" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-              <a v-if="isHttpUrl(row.source_url)" :href="row.source_url" target="_blank" rel="noopener noreferrer" class="link-btn">链接</a>
-              <el-button size="small" @click="openEdit(row)">编辑</el-button>
-              <el-button size="small" @click="openTag(row)">标签</el-button>
-              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-            </template>
-          </el-table-column>
-                  <template #empty><el-empty description="暂无购买记录" :image-size="72" /></template>
-        </el-table>
-      </div>
-      <div class="table-scroll-hint">左右滑动查看全部列</div>
-      <div class="pagination-row">
-        <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
-      </div>
+          </el-table>
+        </div>
+        <div class="table-scroll-hint">左右滑动查看全部列</div>
+        <div class="pagination-row">
+          <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
+        </div>
+      </template>
     </el-card>
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑购买记录' : '新增购买记录'" width="580px">
       <el-form label-position="top">
-        <el-form-item label="品牌">
-          <el-select v-model="form.brand_id" filterable placeholder="选择品牌" style="width: 100%" @change="prefillSize">
-            <el-option v-for="b in brands" :key="b.id" :label="b.name" :value="b.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="商品名称"><el-input v-model="form.item_name" maxlength="120" /></el-form-item>
-        <el-form-item label="品类">
-          <el-select v-model="form.category" style="width: 100%" @change="prefillSize">
-            <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="label" :value="key" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="购买尺码（独立历史快照）">
-          <el-input v-model="form.size_label" maxlength="50" placeholder="如 M / 42 / L" />
-          <div class="hint">新增时会按品牌当前常穿尺码预填，你可修改；保存后仅代表本次购买。</div>
-        </el-form-item>
-        <div class="form-grid">
-          <el-form-item label="价格"><el-input v-model="form.price" placeholder="0.00" /></el-form-item>
-          <el-form-item label="币种"><el-input v-model="form.currency" maxlength="3" /></el-form-item>
-          <el-form-item label="购买日期"><el-date-picker v-model="form.purchased_at" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
-        </div>
-        <div class="form-grid">
-          <el-form-item label="合身评分（1-5）"><el-input-number v-model="form.fit_rating" :min="1" :max="5" /></el-form-item>
-          <el-form-item label="来源链接"><el-input v-model="form.source_url" placeholder="https://..." /></el-form-item>
-        </div>
-        <el-form-item label="合身备注"><el-input v-model="form.fit_note" type="textarea" maxlength="5000" /></el-form-item>
-        <el-form-item label="备注"><el-input v-model="form.note" type="textarea" maxlength="5000" /></el-form-item>
+        <section class="form-section">
+          <h4 class="form-section-title">商品信息</h4>
+          <el-form-item label="品牌">
+            <el-select v-model="form.brand_id" filterable placeholder="选择品牌" style="width: 100%" @change="prefillSize">
+              <el-option v-for="b in brands" :key="b.id" :label="b.name" :value="b.id" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="商品名称"><el-input v-model="form.item_name" maxlength="120" /></el-form-item>
+          <el-form-item label="品类">
+            <el-select v-model="form.category" style="width: 100%" @change="prefillSize">
+              <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="label" :value="key" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="购买尺码（独立历史快照）">
+            <el-input v-model="form.size_label" maxlength="50" placeholder="如 M / 42 / L" />
+            <div class="hint">新增时会按品牌当前常穿尺码预填，你可修改；保存后仅代表本次购买。</div>
+          </el-form-item>
+        </section>
+        <section class="form-section">
+          <h4 class="form-section-title">价格与日期</h4>
+          <div class="form-grid">
+            <el-form-item label="价格"><el-input v-model="form.price" placeholder="0.00" /></el-form-item>
+            <el-form-item label="币种"><el-input v-model="form.currency" maxlength="3" /></el-form-item>
+            <el-form-item label="购买日期"><el-date-picker v-model="form.purchased_at" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
+          </div>
+        </section>
+        <section class="form-section">
+          <h4 class="form-section-title">合身与备注</h4>
+          <div class="form-grid">
+            <el-form-item label="合身评分（1-5）"><el-input-number v-model="form.fit_rating" :min="1" :max="5" /></el-form-item>
+            <el-form-item label="来源链接"><el-input v-model="form.source_url" placeholder="https://..." /></el-form-item>
+          </div>
+          <el-form-item label="合身备注"><el-input v-model="form.fit_note" type="textarea" maxlength="5000" /></el-form-item>
+          <el-form-item label="备注"><el-input v-model="form.note" type="textarea" maxlength="5000" /></el-form-item>
+        </section>
       </el-form>
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
@@ -287,6 +351,9 @@ onMounted(async () => {
 <style scoped>
 .link-btn {
   margin: 0 4px;
-  color: var(--pms-primary);
+  color: var(--pms-action-ink);
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
 }
 </style>

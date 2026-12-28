@@ -17,6 +17,12 @@ npm run test:e2e
 
 覆盖范围：
 
+- `theme.spec.ts`：首访跟随系统、手动覆盖/持久化、设置页外观三段、退出后保持、404/注册入口、挂载前无闪烁与无 CSP 报错。
+- `theme-pages.spec.ts`：双主题全部主路由、侧栏 236px/分组/高亮/账户区（含 `scrollWidth <= clientWidth` 与邮箱省略）、弹窗/空态/消息/骨架双主题、非模态主按钮 ≤1、危险/成功按钮 hover 对比度 ≥4.5:1。
+- `search-flow.spec.ts`：已在 `/search` 页时顶栏输入实时同步 `q` 并刷新结果，清空后回到空态。
+- `dashboard.spec.ts`：真实接口造数的 hero/mini/到期/趋势/提醒/勾选今日待办、空态、主/次请求错误隔离、导出 JSON 下载。
+- `responsive.spec.ts`：375/414/767 全路由无横向溢出、移动抽屉、触控 ≥40px、输入 16px、弹窗不超视口。
+
 - `core-flow.spec.ts`：管理员密码登录、品牌/购买、保险库密码 step-up/reveal、存储/控制台/URL 干净、无外部请求、退出（缺少管理员凭据时跳过）。
 - `auth-flow.spec.ts`：
   - 登录页注册入口 → 注册新账号 → 自动登录进入首页（无二维码/动态码）→ 空数据空间 → 新增品牌 → 退出 → 重新密码登录；

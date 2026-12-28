@@ -10,7 +10,9 @@
     "type-check": "vue-tsc --noEmit",
     "lint": "eslint .",
     "test:unit": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "csp:hash": "node scripts/csp-hash.mjs",
+    "postbuild": "node scripts/verify-csp-hash.mjs"
   },
   "dependencies": {
     "@element-plus/icons-vue": "^2.3.1",

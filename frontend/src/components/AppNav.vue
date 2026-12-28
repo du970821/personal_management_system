@@ -1,7 +1,13 @@
 <script setup lang="ts">
+import { formatBadgeCount } from '@/utils/dashboard'
+import AppIcon from '@/components/AppIcon.vue'
+
 export interface NavItem {
   path: string
   label: string
+  icon?: string
+  badge?: number
+  badgeLabel?: string
 }
 export interface NavGroup {
   title: string
@@ -17,8 +23,8 @@ const emit = defineEmits<{ (e: 'select', path: string): void }>()
 
 <template>
   <nav class="app-nav" aria-label="主导航">
-    <section v-for="group in groups" :key="group.title" class="app-nav-group">
-      <h2 class="app-nav-group-title">{{ group.title }}</h2>
+    <section v-for="group in groups" :key="group.title" class="app-nav-group" :aria-label="group.title">
+      <div class="app-nav-group-title">{{ group.title }}</div>
       <ul class="app-nav-list">
         <li v-for="item in group.items" :key="item.path">
           <button
@@ -28,7 +34,13 @@ const emit = defineEmits<{ (e: 'select', path: string): void }>()
             :aria-current="activePath === item.path ? 'page' : undefined"
             @click="emit('select', item.path)"
           >
-            {{ item.label }}
+            <AppIcon :name="item.icon || 'grid'" :size="18" />
+            <span class="app-nav-label">{{ item.label }}</span>
+            <span
+              v-if="formatBadgeCount(item.badge || 0)"
+              class="app-nav-badge"
+              :aria-label="item.badgeLabel || `角标 ${item.badge}`"
+            >{{ formatBadgeCount(item.badge || 0) }}</span>
           </button>
         </li>
       </ul>

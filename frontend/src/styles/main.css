@@ -960,6 +960,15 @@ a:hover {
     justify-content: center;
   }
 
+  .el-pagination .btn-prev,
+  .el-pagination .btn-next,
+  .el-pagination .el-pager li {
+    min-width: var(--pms-touch-height);
+    min-height: var(--pms-touch-height);
+    height: var(--pms-touch-height);
+    line-height: var(--pms-touch-height);
+  }
+
   .el-drawer__body {
     padding: 14px 16px 24px;
   }

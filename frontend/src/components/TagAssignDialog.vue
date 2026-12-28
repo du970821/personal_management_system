@@ -62,14 +62,17 @@ async function save() {
   <el-dialog
     :model-value="props.modelValue"
     title="设置标签"
-    width="420px"
+    width="440px"
+    append-to-body
     @update:model-value="(v: boolean) => emit('update:modelValue', v)"
   >
-    <el-select v-model="selected" multiple filterable placeholder="选择标签" style="width: 100%">
+    <el-select v-model="selected" multiple filterable placeholder="选择标签" class="w-100">
       <el-option v-for="tag in allTags" :key="tag.id" :label="tag.name" :value="tag.id">
-        <span :style="{ color: tag.color }">●</span> {{ tag.name }}
+        <span class="tag-dot" :style="{ backgroundColor: tag.color }" aria-hidden="true"></span>
+        {{ tag.name }}
       </el-option>
     </el-select>
+    <el-empty v-if="allTags.length === 0" description="暂无标签，可在“设置 → 标签管理”中创建" :image-size="60" />
     <p class="hint">可在“设置 → 标签管理”中创建、编辑或删除标签。</p>
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
@@ -80,8 +83,14 @@ async function save() {
 
 <style scoped>
 .hint {
-  color: #909399;
-  font-size: 12px;
   margin-top: 10px;
+}
+
+.tag-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 4px;
 }
 </style>

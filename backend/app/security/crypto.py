@@ -25,20 +25,12 @@ def derive_kek(master: bytes) -> bytes:
     return _derive(master, b"pms-vault-kek-v1")
 
 
-def derive_totp_kek(master: bytes) -> bytes:
-    return _derive(master, b"pms-totp-kek-v1")
-
-
 def _aad_payload(item_id: str, payload_version: int) -> bytes:
     return f"pms-vault-payload:v1:{item_id}:{payload_version}".encode()
 
 
 def _aad_dek(key_version: int, user_id: str, item_id: str) -> bytes:
     return f"pms-vault-dek:v1:{key_version}:{user_id}:{item_id}".encode()
-
-
-def _totp_aad(user_id: str, key_version: int) -> bytes:
-    return f"pms-totp:v1:{user_id}:{key_version}".encode()
 
 
 @dataclass
@@ -60,7 +52,6 @@ class VaultCrypto:
         self.available_versions = sorted(raw_keys.keys())
         self._keys = raw_keys
         self._keks = {v: derive_kek(k) for v, k in raw_keys.items()}
-        self._totp_keks = {v: derive_totp_kek(k) for v, k in raw_keys.items()}
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "VaultCrypto":
@@ -73,12 +64,6 @@ class VaultCrypto:
     def _kek(self, version: int) -> bytes:
         try:
             return self._keks[version]
-        except KeyError as exc:
-            raise VaultKeyUnavailable("key version unavailable") from exc
-
-    def _totp_kek(self, version: int) -> bytes:
-        try:
-            return self._totp_keks[version]
         except KeyError as exc:
             raise VaultKeyUnavailable("key version unavailable") from exc
 
@@ -175,36 +160,6 @@ class VaultCrypto:
             new_nonce, dek, _aad_dek(self.current_version, user_id, item_id)
         )
         return new_wrapped, new_nonce, self.current_version
-
-    def encrypt_totp(self, *, user_id: str, secret_b32: str) -> tuple[bytes, bytes, int]:
-        nonce = secrets.token_bytes(12)
-        version = self.current_version
-        ciphertext = AESGCM(self._totp_kek(version)).encrypt(
-            nonce, secret_b32.encode("utf-8"), _totp_aad(user_id, version)
-        )
-        return ciphertext, nonce, version
-
-    def decrypt_totp(self, *, user_id: str, ciphertext: bytes, nonce: bytes, key_version: int) -> str:
-        try:
-            plaintext = AESGCM(self._totp_kek(key_version)).decrypt(
-                nonce, ciphertext, _totp_aad(user_id, key_version)
-            )
-        except VaultKeyUnavailable:
-            raise
-        except Exception as exc:
-            raise VaultDecryptFailed("totp decrypt failed") from exc
-        try:
-            return plaintext.decode("utf-8")
-        except Exception as exc:
-            raise VaultDecryptFailed("totp decode failed") from exc
-
-    def reencrypt_totp(
-        self, *, user_id: str, ciphertext: bytes, nonce: bytes, key_version: int
-    ) -> tuple[bytes, bytes, int]:
-        secret = self.decrypt_totp(
-            user_id=user_id, ciphertext=ciphertext, nonce=nonce, key_version=key_version
-        )
-        return self.encrypt_totp(user_id=user_id, secret_b32=secret)
 
     def verify_key(self) -> None:
         # sanity check: decode all configured keys

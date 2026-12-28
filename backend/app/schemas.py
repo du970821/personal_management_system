@@ -210,13 +210,8 @@ class ChangePasswordRequest(StrictModel):
         return validate_password_policy(v)
 
 
-class TotpVerifyRequest(StrictModel):
-    code: str = Field(pattern=r"^\d{6}$")
-
-
 class StepUpRequest(StrictModel):
     password: str = Field(min_length=1, max_length=512)
-    code: str | None = Field(default=None, pattern=r"^\d{6}$")
 
 
 class BrandCreate(StrictModel):

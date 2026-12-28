@@ -138,11 +138,10 @@ fi
 
 # 3. 准备运行目录与权限（仅正式发布）
 if [ "$DRY_RUN" = 0 ]; then
-  mkdir -p "$REPO_DIR/deploy/certs" "$REPO_DIR/deploy/.secrets"
-  chmod 700 "$REPO_DIR/deploy/certs" "$REPO_DIR/deploy/.secrets"
+  mkdir -p "$REPO_DIR/deploy/certs"
+  chmod 700 "$REPO_DIR/deploy/certs"
   if [ "$(id -u)" = "0" ]; then
     chown -R 101:101 "$REPO_DIR/deploy/certs" 2>/dev/null || true
-    chown -R 10001:10001 "$REPO_DIR/deploy/.secrets" 2>/dev/null || true
   fi
   chmod 600 "$ENV_FILE" 2>/dev/null || true
 fi

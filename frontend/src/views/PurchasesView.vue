@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +9,8 @@ import type { Brand, PageResult, Purchase, Tag } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { CATEGORY_LABELS, formatMoney, isHttpUrl } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<Purchase[]>([])
 const total = ref(0)
@@ -187,10 +192,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>购买记录</h2>
-      <el-button type="primary" @click="openCreate">新增购买</el-button>
-    </div>
+    <PageHeader title="购买记录" description="记录每次购买、尺码与合身评价">
+  <el-button type="primary" @click="openCreate">新增购买</el-button>
+    </PageHeader>
     <p class="hint">购买尺码保存为历史快照；之后修改品牌常穿尺码不会影响已有购买记录。</p>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索商品/备注" clearable @keyup.enter="load" />
@@ -208,34 +212,36 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column label="商品" min-width="150">
-          <template #default="{ row }">
-            <strong>{{ row.item_name }}</strong>
-            <div class="hint">{{ row.brand_name }} · {{ CATEGORY_LABELS[row.category] || row.category }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column prop="size_label" label="购买尺码" width="100" />
-        <el-table-column label="价格" width="120"><template #default="{ row }">{{ formatMoney(row.price, row.currency) }}</template></el-table-column>
-        <el-table-column prop="purchased_at" label="购买日期" width="120" />
-        <el-table-column label="合身评价" width="120"><template #default="{ row }">{{ row.fit_rating ? `${row.fit_rating} / 5` : '-' }}</template></el-table-column>
-        <el-table-column label="标签" min-width="120">
-          <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
-        </el-table-column>
-        <el-table-column label="操作" width="250" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton entity-type="purchase" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-            <a v-if="isHttpUrl(row.source_url)" :href="row.source_url" target="_blank" rel="noopener noreferrer" class="link-btn">链接</a>
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTag(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column label="商品" min-width="150">
+            <template #default="{ row }">
+              <strong>{{ row.item_name }}</strong>
+              <div class="hint">{{ row.brand_name }} · {{ CATEGORY_LABELS[row.category] || row.category }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column prop="size_label" label="购买尺码" width="100" />
+          <el-table-column label="价格" class-name="numeric-cell" width="120"><template #default="{ row }">{{ formatMoney(row.price, row.currency) }}</template></el-table-column>
+          <el-table-column prop="purchased_at" label="购买日期" width="120" />
+          <el-table-column label="合身评价" width="120"><template #default="{ row }">{{ row.fit_rating ? `${row.fit_rating} / 5` : '-' }}</template></el-table-column>
+          <el-table-column label="标签" min-width="120">
+            <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="操作" width="250" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton entity-type="purchase" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+              <a v-if="isHttpUrl(row.source_url)" :href="row.source_url" target="_blank" rel="noopener noreferrer" class="link-btn">链接</a>
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTag(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无购买记录" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -258,12 +264,12 @@ onMounted(async () => {
           <el-input v-model="form.size_label" maxlength="50" placeholder="如 M / 42 / L" />
           <div class="hint">新增时会按品牌当前常穿尺码预填，你可修改；保存后仅代表本次购买。</div>
         </el-form-item>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="价格"><el-input v-model="form.price" placeholder="0.00" /></el-form-item>
           <el-form-item label="币种"><el-input v-model="form.currency" maxlength="3" /></el-form-item>
           <el-form-item label="购买日期"><el-date-picker v-model="form.purchased_at" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="合身评分（1-5）"><el-input-number v-model="form.fit_rating" :min="1" :max="5" /></el-form-item>
           <el-form-item label="来源链接"><el-input v-model="form.source_url" placeholder="https://..." /></el-form-item>
         </div>
@@ -281,7 +287,8 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.mb { margin-bottom: 12px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-.link-btn { margin: 0 4px; color: #409eff; }
+.link-btn {
+  margin: 0 4px;
+  color: var(--pms-primary);
+}
 </style>

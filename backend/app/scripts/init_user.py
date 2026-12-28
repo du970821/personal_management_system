@@ -9,13 +9,11 @@ from sqlalchemy import func, select, update
 
 from ..config import ConfigError, get_settings
 from ..db import get_session_factory
-from ..models import MfaChallenge, Session as SessionModel, User, UserSettings
+from ..models import Session as SessionModel, User, UserSettings
 from ..schemas import validate_password_policy
-from ..security.crypto import VaultCrypto
 from ..security.passwords import hash_password
-from ..security.totp import generate_secret
 from ..serializers import audit
-from .common import ScriptError, write_totp_files
+from .common import ScriptError
 
 
 def _validate_email(value: str) -> str:
@@ -42,41 +40,23 @@ def _revoke_sessions(db, user_id) -> int:
     return int(result.rowcount or 0)
 
 
-def _consume_challenges(db, user_id) -> None:
-    db.execute(
-        update(MfaChallenge)
-        .where(MfaChallenge.user_id == user_id, MfaChallenge.consumed_at.is_(None))
-        .values(consumed_at=datetime.now(timezone.utc))
-    )
-
-
-def _set_totp(db, user: User, settings, crypto: VaultCrypto) -> tuple[str, str]:
-    secret = generate_secret()
-    ciphertext, nonce, key_version = crypto.encrypt_totp(user_id=str(user.id), secret_b32=secret)
-    user.totp_ciphertext = ciphertext
-    user.totp_nonce = nonce
-    user.totp_key_version = key_version
-    user.totp_enabled = True
-    user.totp_last_used_step = None
-    return secret, write_totp_files(user.email, secret, settings.totp_issuer)
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Initialize or update the admin PMS user")
     parser.add_argument("--reset-totp", action="store_true")
     parser.add_argument("--reset-password", action="store_true")
     args = parser.parse_args(argv)
+    if args.reset_totp:
+        print("error: TOTP 已移除，请使用 --reset-password 重置密码", file=sys.stderr)
+        return 2
     try:
         settings = get_settings()
-        settings.validate_runtime_secrets()
         email = _validate_email(settings.admin_email)
-        crypto = VaultCrypto.from_settings(settings)
         session_factory = get_session_factory()
         with session_factory() as db:
             user = db.scalars(select(User).where(func.lower(User.email) == email)).first()
             if user is None:
                 password = _validate_password(settings.admin_password)
-                user = User(email=email, password_hash=hash_password(password), totp_enabled=False)
+                user = User(email=email, password_hash=hash_password(password))
                 db.add(user)
                 db.flush()
                 if db.get(UserSettings, user.id) is None:
@@ -91,13 +71,9 @@ def main(argv: list[str] | None = None) -> int:
                             default_remind_days=[7, 1, 0],
                         )
                     )
-                secret, paths = _set_totp(db, user, settings, crypto)
                 audit(db, "init_user", user_id=user.id, metadata={"email_domain": email.split("@")[-1]})
                 db.commit()
                 print(f"user created: {email}")
-                print(f"totp_uri_file: {paths[0]}")
-                print(f"totp_qr_file: {paths[1]}")
-                print("Scan the QR file with your authenticator, then delete the one-time files.")
                 return 0
 
             changed = False
@@ -106,19 +82,9 @@ def main(argv: list[str] | None = None) -> int:
                 user.password_hash = hash_password(password)
                 user.updated_at = datetime.now(timezone.utc)
                 revoked = _revoke_sessions(db, user.id)
-                _consume_challenges(db, user.id)
                 audit(db, "reset_password", user_id=user.id, metadata={"revoked_sessions": revoked})
                 changed = True
                 print(f"password reset for user; revoked sessions: {revoked}")
-            if args.reset_totp:
-                secret, paths = _set_totp(db, user, settings, crypto)
-                withdrawn = _revoke_sessions(db, user.id)
-                _consume_challenges(db, user.id)
-                audit(db, "reset_totp", user_id=user.id, metadata={"revoked_sessions": withdrawn})
-                changed = True
-                print(f"totp reset for user; revoked sessions: {withdrawn}")
-                print(f"totp_uri_file: {paths[0]}")
-                print(f"totp_qr_file: {paths[1]}")
             if not changed:
                 print(f"user already exists: {user.email}; no changes made")
             else:

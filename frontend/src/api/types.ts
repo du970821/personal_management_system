@@ -10,7 +10,6 @@ export interface UserPublic {
   id: string
   email: string
   timezone: string
-  totp_enabled: boolean
   created_at: string
 }
 
@@ -22,14 +21,6 @@ export interface AuthSession {
     idle_expires_in_seconds: number
     step_up_until: string | null
   }
-}
-
-export type LoginResponse =
-  | { mfa_required: true; expires_in: number }
-  | ({ mfa_required: false } & AuthSession)
-
-export interface RegisterResponse {
-  user: UserPublic
 }
 
 export interface ChangePasswordResponse {

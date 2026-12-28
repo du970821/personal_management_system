@@ -48,7 +48,6 @@ const session = {
     id: 'u1',
     email: 'user@example.invalid',
     timezone: 'Asia/Shanghai',
-    totp_enabled: false,
     created_at: '2026-12-27T00:00:00Z',
   },
   csrf_token: 'csrf-token',
@@ -129,7 +128,7 @@ describe('SettingsView change password', () => {
     wrapper.unmount()
   })
 
-  it('changes password successfully, clears inputs, and keeps the current session', async () => {
+  it('changes password without any TOTP step, clears inputs, and keeps the current session', async () => {
     const { wrapper, pinia } = await mountSettings(async () => ({
       changed: true,
       revoked_other_sessions: 2,
@@ -192,10 +191,12 @@ describe('SettingsView change password', () => {
     wrapper.unmount()
   })
 
-  it('updates the security copy to mention self-service password changes', async () => {
+  it('shows password-only security copy without TOTP wording', async () => {
     const { wrapper } = await mountSettings()
-    expect(wrapper.text()).toContain('密码可在本页')
-    expect(wrapper.text()).toContain('动态码（TOTP）丢失仍需运维')
+    const text = wrapper.text()
+    expect(text).toContain('密码可在本页')
+    expect(text).toContain('仅保险库密文无法恢复')
+    expect(text).not.toMatch(/totp|动态码|验证器/i)
     wrapper.unmount()
   })
 })

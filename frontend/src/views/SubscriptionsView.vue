@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError, api, errorMessage, queryString } from '@/api/http'
@@ -13,6 +16,8 @@ import {
   isHttpUrl,
   parseRemindDays,
 } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<Subscription[]>([])
 const total = ref(0)
@@ -229,10 +234,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>订阅与续费</h2>
-      <el-button type="primary" @click="openCreate">新增订阅</el-button>
-    </div>
+    <PageHeader title="订阅与续费" description="管理订阅、续费日期与提醒">
+  <el-button type="primary" @click="openCreate">新增订阅</el-button>
+    </PageHeader>
     <p class="hint">自动续费仅作记录，系统不会自动扣费或自动取消外部服务。</p>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索服务名/套餐/备注" clearable @keyup.enter="load" />
@@ -245,50 +249,52 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column label="服务" min-width="150">
-          <template #default="{ row }"><strong>{{ row.service_name }}</strong><div class="hint">{{ row.plan }} {{ row.account_label }}</div></template>
-        </el-table-column>
-        <el-table-column label="金额/周期" width="150">
-          <template #default="{ row }">
-            {{ formatMoney(row.amount, row.currency) }} / {{ CYCLE_LABELS[row.billing_cycle] || row.billing_cycle }}
-            <span v-if="row.billing_cycle === 'custom'">({{ row.cycle_days }}天)</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="下次续费" width="190">
-          <template #default="{ row }">
-            {{ row.next_renewal_date }}
-            <div>
-              <span :class="row.days_until_renewal <= 3 ? 'warn-text' : 'hint'">{{ daysLabel(row.days_until_renewal) }}</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="自动续费" width="90"><template #default="{ row }">{{ row.auto_renew ? '自动（仅标记）' : '手动' }}</template></el-table-column>
-        <el-table-column label="状态" width="90"><template #default="{ row }">{{ SUBSCRIPTION_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
-        <el-table-column label="取消入口" width="90">
-          <template #default="{ row }">
-            <a v-if="isHttpUrl(row.cancel_url)" :href="row.cancel_url" target="_blank" rel="noopener noreferrer">打开</a>
-            <span v-else>-</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="标签" min-width="110">
-          <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
-        </el-table-column>
-        <el-table-column label="操作" width="320" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton entity-type="subscription" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-            <el-button size="small" @click="openDetail(row)">详情</el-button>
-            <el-button size="small" type="primary" @click="renew(row)">续费</el-button>
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTag(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column label="服务" min-width="150">
+            <template #default="{ row }"><strong>{{ row.service_name }}</strong><div class="hint">{{ row.plan }} {{ row.account_label }}</div></template>
+          </el-table-column>
+          <el-table-column label="金额/周期" class-name="numeric-cell" width="150">
+            <template #default="{ row }">
+              {{ formatMoney(row.amount, row.currency) }} / {{ CYCLE_LABELS[row.billing_cycle] || row.billing_cycle }}
+              <span v-if="row.billing_cycle === 'custom'">({{ row.cycle_days }}天)</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="下次续费" width="190">
+            <template #default="{ row }">
+              {{ row.next_renewal_date }}
+              <div>
+                <span :class="row.days_until_renewal <= 3 ? 'warn-text' : 'hint'">{{ daysLabel(row.days_until_renewal) }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="自动续费" width="90"><template #default="{ row }">{{ row.auto_renew ? '自动（仅标记）' : '手动' }}</template></el-table-column>
+          <el-table-column label="状态" width="90"><template #default="{ row }">{{ SUBSCRIPTION_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
+          <el-table-column label="取消入口" width="90">
+            <template #default="{ row }">
+              <a v-if="isHttpUrl(row.cancel_url)" :href="row.cancel_url" target="_blank" rel="noopener noreferrer">打开</a>
+              <span v-else>-</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="标签" min-width="110">
+            <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="操作" width="320" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton entity-type="subscription" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+              <el-button size="small" @click="openDetail(row)">详情</el-button>
+              <el-button size="small" type="primary" @click="renew(row)">续费</el-button>
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTag(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无续费记录" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -296,11 +302,11 @@ onMounted(async () => {
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑订阅' : '新增订阅'" width="580px">
       <el-form label-position="top">
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="服务名"><el-input v-model="form.service_name" maxlength="120" /></el-form-item>
           <el-form-item label="套餐"><el-input v-model="form.plan" maxlength="120" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="金额"><el-input v-model="form.amount" placeholder="0.00" /></el-form-item>
           <el-form-item label="币种"><el-input v-model="form.currency" maxlength="3" /></el-form-item>
           <el-form-item label="周期">
@@ -312,7 +318,7 @@ onMounted(async () => {
             <el-input-number v-model="form.cycle_days" :min="1" :max="3650" />
           </el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="下次续费日"><el-date-picker v-model="form.next_renewal_date" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
           <el-form-item label="状态">
             <el-select v-model="form.status" style="width: 100%">
@@ -323,7 +329,7 @@ onMounted(async () => {
         </div>
         <el-form-item label="取消入口链接"><el-input v-model="form.cancel_url" placeholder="https://..." /></el-form-item>
         <el-form-item label="账号标签"><el-input v-model="form.account_label" maxlength="200" /></el-form-item>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="启用提醒"><el-switch v-model="form.reminders_enabled" /></el-form-item>
           <el-form-item label="提前天数（逗号分隔，最多5个，0-365）"><el-input v-model="form.remind_days" placeholder="7,1,0" /></el-form-item>
         </div>
@@ -343,12 +349,16 @@ onMounted(async () => {
         <el-button type="primary" @click="renew(detail)">标记已续费</el-button>
         <h4>最近续费记录</h4>
         <el-empty v-if="!detail.renewals?.length" description="暂无续费记录" />
-        <el-table v-else :data="detail.renewals" size="small">
-          <el-table-column prop="previous_renewal_date" label="原续费日" width="110" />
-          <el-table-column prop="next_renewal_date" label="新续费日" width="110" />
-          <el-table-column prop="amount" label="金额" width="90" />
-          <el-table-column prop="note" label="备注" />
+        <div v-else class="table-wrap">
+          <el-table :data="detail.renewals" size="small">
+            <el-table-column prop="previous_renewal_date" label="原续费日" width="110" />
+            <el-table-column prop="next_renewal_date" label="新续费日" width="110" />
+            <el-table-column prop="amount" label="金额" width="90" />
+            <el-table-column prop="note" label="备注" />
+                    <template #empty><el-empty description="暂无续费记录" :image-size="72" /></template>
         </el-table>
+        </div>
+        <div class="table-scroll-hint">左右滑动查看全部列</div>
       </template>
     </el-drawer>
 
@@ -357,7 +367,10 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.mb { margin-bottom: 12px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
-h4 { margin: 16px 0 8px; }
+h4 {
+  margin: 18px 0 8px;
+  font-size: var(--pms-section-size);
+  font-weight: 600;
+  color: var(--pms-text);
+}
 </style>

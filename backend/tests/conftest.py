@@ -4,7 +4,6 @@ import base64
 import io
 import os
 from contextlib import redirect_stdout
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -40,7 +39,6 @@ def _set_env(monkeypatch=None):
 @pytest.fixture(scope="session", autouse=True)
 def _session_db():
     _set_env()
-    os.environ["SECRETS_DIR"] = "/tmp/pms-test-secrets"
     from app.config import clear_settings_cache
     from app.db import get_engine, reset_engine
     import app.models  # noqa: F401
@@ -68,7 +66,6 @@ def _clean_db(_session_db, monkeypatch, tmp_path):
     import app.models  # noqa: F401
 
     _set_env(monkeypatch)
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "secrets"))
     # Reset optional channel config for each test.
     for key in (
         "SMTP_HOST",
@@ -89,18 +86,6 @@ def _clean_db(_session_db, monkeypatch, tmp_path):
     clear_settings_cache()
 
 
-def read_secret_from_uri(secrets_dir) -> str:
-    from pathlib import Path
-
-    files = list(Path(secrets_dir).glob("totp-*.txt"))
-    assert files, "TOTP URI file was not created"
-    uri = files[0].read_text(encoding="utf-8")
-    parsed = urlparse(uri)
-    secret = parse_qs(parsed.query).get("secret", [""])[0]
-    assert secret
-    return secret
-
-
 @pytest.fixture
 def client(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
@@ -108,16 +93,13 @@ def client(monkeypatch, tmp_path):
     from app.main import create_app
     from app.scripts import init_user
 
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "secrets"))
     clear_settings_cache()
     buf = io.StringIO()
     with redirect_stdout(buf):
         code = init_user.main([])
     assert code == 0
-    secret = read_secret_from_uri(tmp_path / "secrets")
     app = create_app(start_scheduler=False)
     with TestClient(app, base_url="https://testserver") as c:
-        c.test_secret = secret
         c.test_email = TEST_EMAIL
         c.test_password = TEST_PASSWORD
         yield c
@@ -125,27 +107,20 @@ def client(monkeypatch, tmp_path):
 
 @pytest.fixture
 def authed(client):
-    import pyotp
-
     r = client.post("/api/v1/auth/login", json={"email": client.test_email, "password": client.test_password})
     assert r.status_code == 200, r.text
-    code = pyotp.TOTP(client.test_secret).now()
-    r = client.post("/api/v1/auth/totp/verify", json={"code": code})
-    assert r.status_code == 200, r.text
     data = r.json()
+    assert "mfa_required" not in data and "totp_enabled" not in data["user"]
     client.headers.update({"X-CSRF-Token": data["csrf_token"]})
     client.auth_data = data
     return client
 
 
 def login_user(client):
-    import pyotp
-
     r = client.post("/api/v1/auth/login", json={"email": client.test_email, "password": client.test_password})
     assert r.status_code == 200, r.text
-    r = client.post("/api/v1/auth/totp/verify", json={"code": pyotp.TOTP(client.test_secret).now()})
-    assert r.status_code == 200, r.text
     data = r.json()
+    assert "mfa_required" not in data and "totp_enabled" not in data["user"]
     client.headers.update({"X-CSRF-Token": data["csrf_token"]})
     client.auth_data = data
     return client
@@ -161,13 +136,12 @@ def new_client(app):
 
 
 def register_user(app, email: str, password: str = DEFAULT_USER_PASSWORD):
+    """Register and keep the session returned by the 201 response (direct login)."""
     client = new_client(app)
     r = client.post("/api/v1/auth/register", json={"email": email, "password": password})
     assert r.status_code == 201, r.text
-    r = client.post("/api/v1/auth/login", json={"email": email, "password": password})
-    assert r.status_code == 200, r.text
     data = r.json()
-    assert data["mfa_required"] is False, data
+    assert "mfa_required" not in data and "totp_enabled" not in data["user"]
     client.headers.update({"X-CSRF-Token": data["csrf_token"]})
     client.auth_data = data
     client.test_email = email

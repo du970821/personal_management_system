@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +9,8 @@ import type { Brand, PageResult, Tag, WishlistItem } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { CATEGORY_LABELS, WISHLIST_STATUS_LABELS, formatMoney, isHttpUrl } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<WishlistItem[]>([])
 const total = ref(0)
@@ -206,10 +211,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>愿望单</h2>
-      <el-button type="primary" @click="openCreate">新增愿望</el-button>
-    </div>
+    <PageHeader title="愿望单" description="记录想买的单品、优先级与状态">
+  <el-button type="primary" @click="openCreate">新增愿望</el-button>
+    </PageHeader>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索名称/备注" clearable @keyup.enter="load" />
       <el-select v-model="query.status" placeholder="状态" clearable>
@@ -224,36 +228,38 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column label="名称" min-width="160">
-          <template #default="{ row }">
-            <strong>{{ row.name }}</strong>
-            <div class="hint">{{ row.brand_name || '未指定品牌' }} · {{ CATEGORY_LABELS[row.category] || row.category }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="目标价" width="120"><template #default="{ row }">{{ formatMoney(row.target_price, row.currency) }}</template></el-table-column>
-        <el-table-column label="优先级" width="80"><template #default="{ row }">{{ row.priority }}</template></el-table-column>
-        <el-table-column label="状态" width="100"><template #default="{ row }">{{ WISHLIST_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
-        <el-table-column label="链接" width="90">
-          <template #default="{ row }"><a v-if="isHttpUrl(row.url)" :href="row.url" target="_blank" rel="noopener noreferrer">打开</a><span v-else>-</span></template>
-        </el-table-column>
-        <el-table-column label="标签" min-width="110">
-          <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
-        </el-table-column>
-        <el-table-column label="操作" width="280" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton entity-type="wishlist" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-            <el-button size="small" :disabled="!['wanted', 'ordered'].includes(row.status)" @click="openConvert(row)">转为购买</el-button>
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTag(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column label="名称" min-width="160">
+            <template #default="{ row }">
+              <strong>{{ row.name }}</strong>
+              <div class="hint">{{ row.brand_name || '未指定品牌' }} · {{ CATEGORY_LABELS[row.category] || row.category }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="目标价" class-name="numeric-cell" width="120"><template #default="{ row }">{{ formatMoney(row.target_price, row.currency) }}</template></el-table-column>
+          <el-table-column label="优先级" width="80"><template #default="{ row }">{{ row.priority }}</template></el-table-column>
+          <el-table-column label="状态" width="100"><template #default="{ row }">{{ WISHLIST_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
+          <el-table-column label="链接" width="90">
+            <template #default="{ row }"><a v-if="isHttpUrl(row.url)" :href="row.url" target="_blank" rel="noopener noreferrer">打开</a><span v-else>-</span></template>
+          </el-table-column>
+          <el-table-column label="标签" min-width="110">
+            <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
+          </el-table-column>
+          <el-table-column label="操作" width="280" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton entity-type="wishlist" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+              <el-button size="small" :disabled="!['wanted', 'ordered'].includes(row.status)" @click="openConvert(row)">转为购买</el-button>
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTag(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无愿望单条目" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -267,7 +273,7 @@ onMounted(async () => {
             <el-option v-for="b in brands" :key="b.id" :label="b.name" :value="b.id" />
           </el-select>
         </el-form-item>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="品类">
             <el-select v-model="form.category" style="width: 100%">
               <el-option v-for="(label, key) in CATEGORY_LABELS" :key="key" :label="label" :value="key" />
@@ -280,7 +286,7 @@ onMounted(async () => {
             </el-select>
           </el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="目标价"><el-input v-model="form.target_price" /></el-form-item>
           <el-form-item label="币种"><el-input v-model="form.currency" maxlength="3" /></el-form-item>
           <el-form-item label="优先级（1-5）"><el-input-number v-model="form.priority" :min="1" :max="5" /></el-form-item>
@@ -301,7 +307,7 @@ onMounted(async () => {
             <el-option v-for="b in brands" :key="b.id" :label="b.name" :value="b.id" />
           </el-select>
         </el-form-item>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="购买日期"><el-date-picker v-model="convertForm.purchased_at" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
           <el-form-item label="实际购买尺码"><el-input v-model="convertForm.size_label" maxlength="50" /></el-form-item>
           <el-form-item label="价格"><el-input v-model="convertForm.price" /></el-form-item>
@@ -319,7 +325,3 @@ onMounted(async () => {
   </div>
 </template>
 
-<style scoped>
-.mb { margin-bottom: 12px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
-</style>

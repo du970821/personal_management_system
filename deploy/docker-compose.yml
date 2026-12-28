@@ -35,13 +35,10 @@ services:
       - .env
     environment:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-pms}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-pms}
-      SECRETS_DIR: /app/secrets
       FORWARDED_ALLOW_IPS: "*"
       GIT_COMMIT: ${GIT_COMMIT:-unknown}
       APP_VERSION: ${APP_VERSION:-1.0.0}
       TZ: ${TZ:-UTC}
-    volumes:
-      - ./.secrets:/app/secrets
     depends_on:
       db:
         condition: service_healthy

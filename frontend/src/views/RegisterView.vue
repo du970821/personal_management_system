@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ApiError, errorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
+import { safeNextPath } from '@/utils/format'
+import AuthShell from '@/components/AuthShell.vue'
 
+const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 
@@ -80,10 +83,11 @@ async function submit() {
 
   submitting.value = true
   try {
-    await auth.register(normalizedEmail, password.value)
+    const session = await auth.register(normalizedEmail, password.value)
     password.value = ''
     confirmPassword.value = ''
-    await router.push({ path: '/login', query: { email: normalizedEmail, registered: '1' } })
+    auth.applySession(session)
+    await router.replace(safeNextPath(route.query.next, '/'))
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 422) applyDetails(err.details)
@@ -107,119 +111,74 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="register-page">
-    <el-card class="register-card">
-      <template #header>
-        <div class="register-title">注册新账号</div>
-      </template>
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="register-note"
-        title="使用邮箱和密码自助注册；注册后无需动态码即可登录。密码至少 12 位。"
-      />
-      <el-form label-position="top" @submit.prevent="submit">
-        <el-form-item label="邮箱" :error="fieldErrors.email">
-          <el-input
-            v-model="email"
-            type="email"
-            autocomplete="username"
-            placeholder="user@example.com"
-            data-testid="register-email"
-            @keyup.enter="submit"
-          />
-          <div v-if="fieldErrors.email" class="field-error" data-testid="register-email-error">{{ fieldErrors.email }}</div>
-        </el-form-item>
-        <el-form-item label="密码" :error="fieldErrors.password">
-          <el-input
-            v-model="password"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            placeholder="至少 12 位，至多 512 位"
-            data-testid="register-password"
-            @keyup.enter="submit"
-          />
-          <div v-if="fieldErrors.password" class="field-error" data-testid="register-password-error">{{ fieldErrors.password }}</div>
-          <p class="hint">至少 12 位，至多 512 位，不能使用 change-me 占位符。</p>
-        </el-form-item>
-        <el-form-item label="确认密码" :error="fieldErrors.confirm">
-          <el-input
-            v-model="confirmPassword"
-            type="password"
-            show-password
-            autocomplete="new-password"
-            data-testid="register-confirm"
-            @keyup.enter="submit"
-          />
-          <div v-if="fieldErrors.confirm" class="field-error" data-testid="register-confirm-error">{{ fieldErrors.confirm }}</div>
-        </el-form-item>
-        <el-alert
-          v-if="error"
-          type="error"
-          :closable="false"
-          :title="error"
-          class="register-error"
-          data-testid="register-error"
+  <AuthShell title="注册新账号" subtitle="使用邮箱和密码自助注册，注册成功后直接登录">
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      class="auth-note"
+      title="密码至少 12 位，至多 512 位，不能使用 change-me 占位符。"
+    />
+    <el-form label-position="top" @submit.prevent="submit">
+      <el-form-item label="邮箱" :error="fieldErrors.email">
+        <el-input
+          v-model="email"
+          type="email"
+          name="email"
+          autocomplete="username"
+          placeholder="user@example.com"
+          data-testid="register-email"
+          @keyup.enter="submit"
         />
-        <el-button
-          type="primary"
-          class="full-button"
-          :loading="submitting"
-          :disabled="retrySeconds > 0"
-          data-testid="register-submit"
-          @click="submit"
-        >
-          {{ retrySeconds > 0 ? `请等待 ${retrySeconds} 秒` : '注册' }}
-        </el-button>
-        <div class="login-entry">
-          <el-button link type="primary" data-testid="register-login-link" @click="goLogin">已有账号？去登录</el-button>
-        </div>
-      </el-form>
-    </el-card>
-  </div>
+        <div v-if="fieldErrors.email" class="field-error" data-testid="register-email-error">{{ fieldErrors.email }}</div>
+      </el-form-item>
+      <el-form-item label="密码" :error="fieldErrors.password">
+        <el-input
+          v-model="password"
+          type="password"
+          name="new-password"
+          show-password
+          autocomplete="new-password"
+          placeholder="至少 12 位，至多 512 位"
+          data-testid="register-password"
+          @keyup.enter="submit"
+        />
+        <div v-if="fieldErrors.password" class="field-error" data-testid="register-password-error">{{ fieldErrors.password }}</div>
+        <p class="hint">至少 12 位，至多 512 位，不能使用 change-me 占位符。</p>
+      </el-form-item>
+      <el-form-item label="确认密码" :error="fieldErrors.confirm">
+        <el-input
+          v-model="confirmPassword"
+          type="password"
+          name="confirm-password"
+          show-password
+          autocomplete="new-password"
+          data-testid="register-confirm"
+          @keyup.enter="submit"
+        />
+        <div v-if="fieldErrors.confirm" class="field-error" data-testid="register-confirm-error">{{ fieldErrors.confirm }}</div>
+      </el-form-item>
+      <el-alert
+        v-if="error"
+        type="error"
+        :closable="false"
+        :title="error"
+        class="mb"
+        data-testid="register-error"
+      />
+      <el-button
+        type="primary"
+        class="full-button"
+        :loading="submitting"
+        :disabled="retrySeconds > 0"
+        data-testid="register-submit"
+        @click="submit"
+      >
+        {{ retrySeconds > 0 ? `请等待 ${retrySeconds} 秒` : '注册' }}
+      </el-button>
+      <div class="auth-switch">
+        <el-button link type="primary" data-testid="register-login-link" @click="goLogin">已有账号？去登录</el-button>
+      </div>
+    </el-form>
+  </AuthShell>
 </template>
-
-<style scoped>
-.register-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background: linear-gradient(160deg, #eef3fb 0%, #f5f7fa 100%);
-}
-.register-card {
-  width: min(440px, 100%);
-}
-.register-title {
-  font-size: 20px;
-  font-weight: 600;
-  text-align: center;
-}
-.register-note {
-  margin-bottom: 16px;
-}
-.register-error {
-  margin-bottom: 12px;
-}
-.full-button {
-  width: 100%;
-  margin: 8px 0 0;
-}
-.login-entry {
-  margin-top: 8px;
-  text-align: center;
-}
-.hint {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: #909399;
-}
-.field-error {
-  margin-top: 4px;
-  font-size: 12px;
-  color: #f56c6c;
-}
-</style>

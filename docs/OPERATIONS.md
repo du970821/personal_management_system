@@ -1,6 +1,6 @@
 # 运维说明（OPERATIONS）
 
-本文覆盖部署、端口/安全组、TLS/HTTP 模式、多用户账号与管理员初始化/TOTP 重置、SMTP/飞书/webhook、备份恢复、主密钥生命周期、迁移与回滚限制、日志/健康检查与故障排查。
+本文覆盖部署、端口/安全组、TLS/HTTP 模式、多用户账号与管理员初始化/密码重置、SMTP/飞书/webhook、备份恢复、主密钥生命周期、迁移与回滚限制、日志/健康检查与故障排查。TOTP 动态验证码已移除：所有用户统一使用邮箱 + 密码登录，保险库敏感操作通过当前密码复验。
 
 ## 1. 架构与端口
 
@@ -25,10 +25,10 @@
    - 明文 HTTP 部署：`TLS_MODE=none` 且 `PUBLIC_URL=http://${PUBLIC_HOST}:${PUBLIC_PORT}`（`deploy.sh` 仅在该模式下允许 `http://`，默认仍为 HTTPS）；
    - `ADMIN_EMAIL`、首次初始化用 `ADMIN_PASSWORD`（12–512 位、非空白、不含 `change-me` 占位符）；
    - 可选：`SMTP_*`、`FEISHU_WEBHOOK_*`、`WEBHOOK_*`（真实凭据只写 `.env`，不提交仓库、不打印）；注册/改密限速有内置默认值，无需新增必填项。
-4. `bash deploy.sh --dry-run` 检查（无副作用），再 `bash deploy.sh`（会 `git fetch` 并 reset 到 `origin/${BRANCH}`，默认 `main`；本地修改会被覆盖）。
-5. `bash init.sh`（可选 `--demo`）→ 扫描 `deploy/.secrets/totp-qr.png` 绑定管理员认证器 → 删除 `deploy/.secrets/` 中的一次性 QR/URI 文件 → 清空 `.env` 中的 `ADMIN_PASSWORD`（保持 600）。`init_user`/`seed_demo` 按 `ADMIN_EMAIL` 定位管理员，不再以“表里第一个用户”为目标；已存在普通注册用户不影响管理员初始化。
-6. `bash smoke.sh` 验证首页、`/api/v1/health`（`db: ok`）与无状态认证/注册检查：未登录 `GET /api/v1/auth/me` 与 `GET /api/v1/brands` 返回 401；`POST /api/v1/auth/register` 非法请求体返回 422 `VALIDATION_ERROR`（不创建账号、无副作用）。脚本默认协议按 `.env` 的 `TLS_MODE`/`PUBLIC_URL` 选择（`TLS_MODE=none` 或 `PUBLIC_URL=http://...` 用 http，否则 https；自签名默认 `-k`，`SMOKE_INSECURE=0` 校验证书）；`SMOKE_URLS` 仍可显式覆盖。
-7. 外网陌生设备/非家庭网络访问 `http(s)://<PUBLIC_HOST>:<PUBLIC_PORT>/`，管理员完成密码 + TOTP 登录验收；在登录页点击「注册」创建测试账号并验证其看不到管理员数据。
+4. `bash deploy.sh --dry-run` 检查（无副作用），再执行 `bash deploy.sh`（会 `git fetch` 并 reset 到 `origin/${BRANCH}`，默认 `main`；本地修改会被覆盖）。
+5. `bash init.sh`（可选 `--demo`）→ 按 `ADMIN_EMAIL` 创建/定位管理员（幂等，不生成二维码、不写 TOTP 文件）→ 清空 `.env` 中的 `ADMIN_PASSWORD`（保持 600）。`init_user`/`seed_demo` 按 `ADMIN_EMAIL` 定位管理员，不再以“表里第一个用户”为目标；已存在普通注册用户不影响管理员初始化。
+6. `bash smoke.sh` 验证首页、`/api/v1/health`（`db: ok`）与无状态认证/注册检查：未登录 `GET /api/v1/auth/me` 与 `GET /api/v1/brands` 返回 401；`POST /api/v1/auth/register` 非法请求体返回 422 `VALIDATION_ERROR`；未登录 `POST /api/v1/auth/totp/verify` 返回 401 `UNAUTHENTICATED` 且响应不设置 `pms_mfa` Cookie（旧 TOTP 接口已下线）。脚本默认协议按 `.env` 的 `TLS_MODE`/`PUBLIC_URL` 选择（`TLS_MODE=none` 或 `PUBLIC_URL=http://...` 用 http，否则 https；自签名默认 `-k`，`SMOKE_INSECURE=0` 校验证书）；`SMOKE_URLS` 仍可显式覆盖。
+7. 外网陌生设备/非家庭网络访问 `http(s)://<PUBLIC_HOST>:<PUBLIC_PORT>/`，管理员用邮箱 + 密码登录验收（无需动态码）；在登录页点击「注册」创建测试账号，注册成功后应直接进入首页，且看不到管理员数据。
 
 ### 替换可信证书
 
@@ -49,24 +49,25 @@ bash smoke.sh
 
 - 后端日志为 JSON，仅含请求方法/路径（不含查询串）、状态、耗时、request_id、user_id、error_code；不记录请求体/Cookie/凭据。
 - Nginx 访问日志记录方法、`$uri`（不含 `$args`）、状态、字节数、耗时、request_id、User-Agent；不记录 Cookie/Referer。
-- 审计事件存于数据库 `audit_events`（首版不提供网页查询页），包含登录/步骤升级/保险库操作/导出/提醒测试重试/重置/主密钥轮换等元数据，不含密钥或明文。
+- 审计事件存于数据库 `audit_events`（不提供网页查询页），包含登录/步骤升级/保险库操作/导出/提醒测试重试/重置/主密钥轮换等元数据，不含密钥或明文。历史审计中的旧 TOTP 事件只读保留。
 - 提醒失败排查：登录后在“通知与提醒 → 提醒记录”查看状态、尝试次数与安全错误摘要；仅 `failed` 可手动重试。
 
-## 4. 多用户账号、初始化、TOTP 与密码
+## 4. 多用户账号、初始化与密码
 
-- **自助注册**：登录页「注册」→ `/register`，邮箱 + 密码（12–512 位、非纯空白、不含 `change-me`）；注册限速默认同 `(IP,邮箱)` 15 分钟 5 次、同 IP 20 次；不验证邮箱归属（首版边界）。注册后账号无 TOTP，凭密码直接登录。
-- **修改密码**：登录后在「设置 → 修改密码」自助完成；成功后旧密码失效、新密码可登录、除当前会话外其它会话立即失效、未消费 MFA challenge 作废；当前会话保持登录，清空步骤升级授权。
-- **管理员初始化（幂等）**：`bash init.sh` → 调用 `python -m app.scripts.init_user`；按 `ADMIN_EMAIL`（大小写不敏感）定位管理员，不存在则创建并生成 TOTP，已存在且无重置参数为 no-op。
+- **自助注册**：登录页「注册」→ `/register`，邮箱 + 密码（12–512 位、非纯空白、不含 `change-me`）；注册限速默认同 `(IP,邮箱)` 15 分钟 5 次、同 IP 20 次；不验证邮箱归属（首版边界）。注册成功直接建立会话并进入系统（无需再次登录）。
+- **登录**：所有用户（含原管理员）统一使用邮箱 + 密码一次登录；不再需要、也不再接受 TOTP 动态码。原管理员/既有用户升级后无需重新初始化、解绑或重绑。
+- **修改密码**：登录后在「设置 → 修改密码」自助完成，不需要动态码；成功后旧密码失效、新密码可登录、除当前会话外其它会话立即失效；当前会话保持登录并清空步骤升级授权。
+- **管理员初始化（幂等）**：`bash init.sh` → 调用 `python -m app.scripts.init_user`；按 `ADMIN_EMAIL`（大小写不敏感）定位管理员，不存在则创建，已存在且无重置参数为 no-op。
 - **示例数据（仅虚构）**：`bash init.sh --demo` → `seed_demo` 只写入 `ADMIN_EMAIL` 对应管理员的数据空间，可重复运行不重复插入。
-- **丢失管理员 TOTP 设备**：
-  ```bash
-  bash init.sh --reset-totp
-  # 或：docker compose exec backend python -m app.scripts.reset_totp --email <ADMIN_EMAIL>
-  ```
-  生成新 QR 到 `deploy/.secrets/`，只撤销目标用户会话并作废其未消费 MFA challenge；扫码后删除一次性文件。日志/输出不打印种子。
 - **重置密码**：在 `.env` 写入新的 `ADMIN_PASSWORD`（12–512 位、非空白、不含 `change-me`）后执行
-  `bash init.sh --reset-password` 或 `docker compose exec backend python -m app.scripts.reset_totp --reset-password`，完成后清空 `.env` 中密码；同样撤销目标用户会话并作废 challenge。
-- 系统不提供网页端 TOTP 重置/查看 TOTP 种子接口；TOTP 仍由运维脚本管理，新用户不提供 TOTP 绑定/解绑。
+  ```bash
+  bash init.sh --reset-password
+  # 或指定目标用户：
+  docker compose exec backend python -m app.scripts.reset_password --email <EMAIL>
+  ```
+  脚本只更新目标用户密码哈希、撤销该用户全部会话、写 `reset_password` 审计并输出撤销数量；不打印密码或哈希；完成后清空 `.env` 中 `ADMIN_PASSWORD`。
+- **已移除的参数**：`init_user --reset-totp`、`reset_password --reset-totp`、`bash init.sh --reset-totp` 均不再执行重置，会输出“TOTP 已移除”并以非零（2）退出。
+- 系统不提供网页端 TOTP 绑定/重置/查看接口；旧 TOTP 页面与接口已彻底下线。
 
 ## 5. 提醒渠道配置
 
@@ -92,44 +93,47 @@ bash deploy/backup.sh
 17 3 * * * cd /opt/personal_management_system/repo && bash deploy/backup.sh >> /var/log/pms-backup.log 2>&1
 ```
 
-- 备份含业务数据、密码哈希、TOTP 密文、保险库密文；**不含主密钥**，也不含 SMTP/飞书/webhook 凭据。
+- 备份含业务数据、密码哈希、保险库密文；`0003_remove_totp` 之后的备份不再包含 TOTP 字段/表，升级前的历史备份可能仍含旧 TOTP 密文。备份**不含主密钥**，也不含 SMTP/飞书/webhook 凭据。
 - 备份目录 700、文件 600；默认保留 `BACKUP_RETENTION_DAYS=14` 天。建议额外保存离线/加密副本。
 - 恢复（必须 `--yes`，会重建数据库并停止 backend/nginx）：
   ```bash
   bash deploy/restore.sh /opt/personal_management_system/backups/pms-YYYYMMDDTHHMMSSZ.dump --yes
   bash deploy/smoke.sh
   ```
-- **恢复条件**：必须使用与备份时匹配的 `VAULT_MASTER_KEY` / `VAULT_MASTER_KEY_VERSION`（以及轮换前的旧密钥，如果需要读旧备份）。密钥版本不匹配时保险库/TOTP 解密会失败（`VAULT_KEY_UNAVAILABLE`/`VAULT_DECRYPT_FAILED`），不会静默丢数据。
-- 恢复后验证：管理员密码+TOTP 登录、保险库条目 reveal、业务记录数量抽查。备份不用于 JSON 导出文件恢复（JSON 导出仅用于查看/迁移个人数据）。
+- **恢复条件**：必须使用与备份时匹配的 `VAULT_MASTER_KEY` / `VAULT_MASTER_KEY_VERSION`（以及轮换前的旧密钥，如果需要读旧备份）。密钥版本不匹配时保险库解密会失败（`VAULT_KEY_UNAVAILABLE`/`VAULT_DECRYPT_FAILED`），不会静默丢数据。
+- 恢复后验证：管理员邮箱 + 密码登录、保险库条目 reveal（需当前密码 step-up）、业务记录数量抽查。备份不用于 JSON 导出文件恢复（JSON 导出仅用于查看/迁移个人数据）。
 
 ## 7. 主密钥生成、轮换、备份与丢失
 
 - **生成**：`bash deploy/gen_secrets.sh`（Python `secrets` 生成：数据库密码/`APP_SECRET_KEY` 为 hex，`VAULT_MASTER_KEY` 为 32 字节 base64）；`VAULT_MASTER_KEY` 接受 32 字节 base64 或 64 位 hex；缺失/非法/占位符时后端拒绝启动（fail closed）。`VAULT_MASTER_KEY_VERSION` 默认 1。
-- **备份**：生成后立即把 `VAULT_MASTER_KEY` 与版本号离线保存（密码管理器/密封介质），**不要与数据库备份放在同一目录或 Git**。丢失主密钥将永久无法解密保险库与 TOTP 种子。
+- **用途**：`VAULT_MASTER_KEY` 只用于保险库信封加密（HKDF-SHA256 `pms-vault-kek-v1` + AES-256-GCM），不用于登录/密码/TOTP。
+- **备份**：生成后立即把 `VAULT_MASTER_KEY` 与版本号离线保存（密码管理器/密封介质），**不要与数据库备份放在同一目录或 Git**。丢失主密钥将永久无法解密保险库密文；其他业务数据不受影响。
 - **轮换（零数据丢失）**：
   1. 生成新主密钥 K2，确定新版本 N+1；
   2. 在 `deploy/.env` 设置 `VAULT_MASTER_KEY=K2`、`VAULT_MASTER_KEY_VERSION=N+1`、`VAULT_MASTER_KEY_PREVIOUS=K1`、`VAULT_MASTER_KEY_PREVIOUS_VERSION=N`，重启 backend；
-  3. 运行 `docker compose exec -T backend python -m app.scripts.rotate_master_key`（分批事务重包 DEK 并重加密 TOTP 种子，只输出计数，不输出密钥/明文；可中断续跑，幂等）；
-  4. 验证：`bash deploy/smoke.sh`、登录+TOTP、设置页查看主密钥版本/保险库条目、抽检 reveal；可运行 `rotate_master_key --verify`；
+  3. 运行 `docker compose exec -T backend python -m app.scripts.rotate_master_key`（分批事务重包保险库 DEK，只输出计数，不输出密钥/明文；可中断续跑，幂等）；
+  4. 验证：`bash deploy/smoke.sh`、登录、设置页查看主密钥版本/保险库条目、密码复验后抽检 reveal；可运行 `rotate_master_key --verify`；
   5. 移除 `VAULT_MASTER_KEY_PREVIOUS` / `VAULT_MASTER_KEY_PREVIOUS_VERSION` 并重启 backend；旧备份仍需要保留 K1 离线副本才能恢复。
 - **轮换失败**：保留旧密钥配置，排查后重新运行脚本；未验证全部成功前不要删除 K1。
 - **`gen_secrets.sh --force` 注意**：已有真实密钥时默认拒绝覆盖，需显式设置 `GEN_SECRETS_FORCE_CONFIRM=yes`；确认后会自动把旧主密钥保留为 `VAULT_MASTER_KEY_PREVIOUS` 并递增版本（仍需按上述步骤运行 `rotate_master_key` 后才能移除旧密钥）；`POSTGRES_PASSWORD` 默认保留，不会在未改库内角色密码时静默覆盖（确需修改时先 `ALTER USER` 或重建数据卷，再设置 `GEN_SECRETS_CHANGE_POSTGRES_PASSWORD=yes`）。执行前务必备份 `.env` 与数据库，详见 `deploy/README.md`。
-- **丢失主密钥**：保险库密文与 TOTP 种子不可恢复；TOTP 丢失可使用 `reset_totp` 重新生成（无需旧主密钥，但会撤销会话），保险库密文丢失不可恢复。
+- **丢失主密钥**：仅保险库密文不可恢复；如需恢复保险库，只能从旧版本密钥仍可用的备份与离线主密钥还原。登录密码可通过 `reset_password` 重置（不需要旧主密钥）。
 
 ## 8. 数据库迁移与回滚限制
 
 - **升级前必须先备份**：`bash deploy/backup.sh`，并离线保存与备份匹配的 `VAULT_MASTER_KEY` / 版本号。
 - `backend` 容器入口执行 `alembic upgrade head`；失败则容器退出不启动服务。
-- `backend/alembic/versions/0001_initial.py` 已冻结为旧单用户 schema 快照（23 张表、约束/索引与 `pg_trgm`）；`0002_multi_user.py` 增量创建 `registration_attempts`、为 11 张表增加 `user_id` 并在单事务内回填旧数据、重建按用户唯一约束/主键/索引。旧库恰有 1 个用户时全部旧数据归属该管理员；0 用户且旧表非空或多用户旧库会中止迁移（fail closed），避免错误归属。
-- 迁移不修改 `users` 行、密码哈希、TOTP 密文/nonce/version、保险库密文/DEK/nonce 或既有提醒/通知/设置值；管理员用户 ID 不变，保险库/TOTP AAD 继续有效。
-- `rollback.sh` 只回退代码并重建容器，**不回滚数据库迁移/数据**。升级到多用户 schema 后旧代码不兼容新 schema，回滚代码前必须先停机并用 `restore.sh` 恢复升级前的数据库备份；`0002` 的 `alembic downgrade` 仅用于开发/测试，多用户数据降级会丢失归属信息。
+- `backend/alembic/versions/0001_initial.py` 已冻结为旧单用户 schema 快照（23 张表、约束/索引与 `pg_trgm`）；`0002_multi_user.py` 增量创建 `registration_attempts`、为 11 张表增加 `user_id` 并在单事务内回填旧数据、重建按用户唯一约束/主键/索引；`0003_remove_totp.py` 删除 `mfa_challenges` 表与 `users` 的 5 个 TOTP 列（顺序：先删表、再删列），在 PostgreSQL 事务中执行，失败整体回滚。
+- `0003_remove_totp` 不修改用户 ID/邮箱/密码哈希、业务数据归属、提醒/通知/设置、会话或保险库密文/DEK/nonce/key_version；既有管理员无需重新初始化/绑定，直接密码登录；旧 TOTP 种子被删除且不可恢复。既有有效会话不因迁移被撤销。
+- `0003_remove_totp` 的 `alembic downgrade` 仅用于开发/测试，会重建空的 TOTP 列与 `mfa_challenges` 表，无法恢复已删除的种子数据。
+- `rollback.sh` 只回退代码并重建容器，**不回滚数据库迁移/数据**。回退到 0003 之前版本前必须先停机并用 `restore.sh` 恢复升级前的数据库备份；否则旧代码依赖的 TOTP 列/表已不存在，服务无法正确运行。
 - `.current_commit` 记录最近一次部署提交；健康接口与设置页显示版本/commit（非敏感）。
 
 ## 9. 安全边界与故障排查
 
 - **单机/多用户**：无高可用；服务器 root/容器控制权被攻破时攻击者可读取环境变量中的主密钥并解密全部用户保险库；当前无 HSM/KMS。最小暴露、非 root 容器、不挂载 Docker socket。
-- **NTP**：TOTP 依赖服务器时钟，确保 NTP 正常；建议定期 `timedatectl`/`chronyc tracking` 检查。容器时区 `TZ=UTC`，业务时区在用户设置中配置（默认 `Asia/Shanghai`）。
+- **单因子风险（已接受）**：TOTP 移除后所有账号均为密码单因子，保险库 step-up 也只依赖当前密码，不等价于多因素认证；通过强密码策略、Argon2id、登录/注册/改密/step-up/reveal 限速、会话超时、HttpOnly/CSRF/同源校验缓解。
 - **自签名 TLS**：首次浏览器告警属预期；`smoke.sh` 默认 `-k`。替换可信证书后开启 HSTS。
 - **无需第三方资源**：前端不加载第三方 CDN/统计/字体/错误上报。
-- 健康检查 `curl -k https://127.0.0.1:18080/api/v1/health`（HTTP 模式用 `http://` 且不加 `-k`）返回 `db: ok`；若 `503` 检查 db 容器与卷；若 nginx 502 检查 backend 日志与健康状态；若登录/注册/改密 429 等待 `Retry-After` 秒；若保险库解密失败检查主密钥版本与是否轮换完成；若 `smoke.sh` 401/422 检查失败确认服务已升级到多用户版本且未登录保护生效。
+- **HTTP 剪贴板**：目标 `http://` 源上 `navigator.clipboard` 不可用时，前端使用临时文本域 + `execCommand('copy')` 回退；仍失败时展示可手动选择的明文视图。
+- 健康检查 `curl -k https://127.0.0.1:18080/api/v1/health`（HTTP 模式用 `http://` 且不加 `-k`）返回 `db: ok`；若 `503` 检查 db 容器与卷；若 nginx 502 检查 backend 日志与健康状态；若登录/注册/改密 429 等待 `Retry-After` 秒；若保险库解密失败检查主密钥版本与是否轮换完成；若 `smoke.sh` 401/422 或旧 TOTP 下线检查失败，确认服务已升级到当前版本且未登录保护生效。
 - 日志/审计保留：Docker 日志轮转（10m×3）；登录尝试默认保留 30 天、审计事件按需保留；提醒记录保留建议 ≥90 天（首版不自动清理终态记录）。

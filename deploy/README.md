@@ -6,15 +6,15 @@
 
 | 文件 | 作用 |
 |---|---|
-| `docker-compose.yml` | 三服务：`db`（PostgreSQL 16，仅内部网络）+ `backend`（FastAPI，内部 8000）+ `nginx`（Vue SPA 静态 + `/api/v1` 反代，容器内 8443 → 宿主 `${PUBLIC_PORT:-18080}`；TLS 模式为 HTTPS，`TLS_MODE=none` 为明文 HTTP） |
-| `.env.example` | 环境变量模板（全部为占位符，无真实凭据；本合同保持不变，未新增必填项） |
+| `docker-compose.yml` | 三服务：`db`（PostgreSQL 16，仅内部网络）+ `backend`（FastAPI，内部 8000）+ `nginx`（Vue SPA 静态 + `/api/v1` 反代，容器内 8443 → 宿主 `${PUBLIC_PORT:-18080}`；TLS 模式为 HTTPS，`TLS_MODE=none` 为明文 HTTP）。不再挂载 TOTP 专用的 `.secrets` 卷 |
+| `.env.example` | 环境变量模板（全部为占位符，无真实凭据；未新增必填项；已移除 `MFA_CHALLENGE_TTL_SECONDS` / `TOTP_ISSUER`，旧 `.env` 残留值会被忽略） |
 | `gen_secrets.sh` | 生成 `POSTGRES_PASSWORD`、`APP_SECRET_KEY`、`VAULT_MASTER_KEY` 并写入 `deploy/.env`（默认仅替换空/占位值；`--force` 需显式确认并安全轮换，不打印密钥） |
 | `deploy.sh` | 唯一发布入口，幂等，支持 `--dry-run`；校验 Docker/Compose、`.env` 必填项/占位符/TLS 与 `PUBLIC_URL` 协议一致性；同步代码、构建启动、等待健康、输出访问地址 |
-| `smoke.sh` | 发布后冒烟：默认按 `.env` 的 `TLS_MODE`/`PUBLIC_URL` 选择 http 或 https，检查首页与 `/api/v1/health`（200 且 `db: ok`），并增加无状态检查：未登录 `/api/v1/auth/me`、`/api/v1/brands` 返回 401，非法注册请求返回 422 `VALIDATION_ERROR`；不创建账号、无副作用；自签名默认 `-k`，`SMOKE_INSECURE=0` 可校验证书 |
-| `init.sh` | 首次初始化：迁移、按 `ADMIN_EMAIL` 创建/定位管理员与 TOTP QR（写入 `deploy/.secrets/`）、可选 `--demo` 示例数据；`--reset-totp` / `--reset-password` 转发运维脚本 |
+| `smoke.sh` | 发布后冒烟：默认按 `.env` 的 `TLS_MODE`/`PUBLIC_URL` 选择 http 或 https，检查首页与 `/api/v1/health`（200 且 `db: ok`），并增加无状态检查：未登录 `/api/v1/auth/me`、`/api/v1/brands` 返回 401，非法注册请求返回 422 `VALIDATION_ERROR`，已下线的 `/api/v1/auth/totp/verify` 未登录返回 401 `UNAUTHENTICATED` 且不设置 `pms_mfa`；不创建账号、无副作用；自签名默认 `-k`，`SMOKE_INSECURE=0` 可校验证书 |
+| `init.sh` | 首次初始化：迁移、按 `ADMIN_EMAIL` 创建/定位管理员（无 TOTP、不生成二维码）、可选 `--demo` 示例数据；`--reset-password` 调用 `reset_password`。`--reset-totp` 已移除并明确非零失败 |
 | `backup.sh` | `pg_dump -Fc` 备份到 `BACKUP_DIR`（默认 `/opt/personal_management_system/backups`），文件 600、目录 700，按保留天数清理 |
 | `restore.sh` | 从备份恢复（必须 `--yes`）：停止 backend/nginx、重建数据库、`pg_restore`、启动并检查迁移；需匹配主密钥版本 |
-| `rollback.sh` | 回退上一提交并重建容器；**不回滚数据库迁移/数据**，升级到多用户 schema 后回退代码需先备份并恢复匹配数据库备份（脚本契约不变） |
+| `rollback.sh` | 回退上一提交并重建容器；**不回滚数据库迁移/数据**。`0003_remove_totp` 后回退代码必须先停机并恢复升级前数据库备份（主密钥版本匹配） |
 
 ## 目标机目录布局（/opt/personal_management_system）
 
@@ -31,7 +31,7 @@
 |---|---|---|
 | `APP_DIR` | `/opt/personal_management_system` | 部署根目录 |
 | `REPO_URL` | `https://github.com/du970821/personal_management_system.git` | 仓库地址 |
-| `BRANCH` | `main` | 发布分支 |
+| `BRANCH` | `main` | 发布分支；验收 feature 分支时显式设置 `BRANCH=feature/requirement-1-20261227-0558` |
 | `SMOKE_URLS` | 按 `TLS_MODE`/`PUBLIC_URL` 推导：`http(s)://127.0.0.1:$PUBLIC_PORT/` 与 `/api/v1/health` | 冒烟 URL 列表（显式设置时优先） |
 | `SMOKE_INSECURE` | `1` | 自签名证书模式默认跳过校验；`0` 时校验证书（仅 https） |
 
@@ -41,11 +41,21 @@
 
 1. 准备 `deploy/.env`：`cp deploy/.env.example deploy/.env && bash deploy/gen_secrets.sh`，填写 `PUBLIC_HOST`（公网 IP 或域名）和 `ADMIN_EMAIL`，`chmod 600 deploy/.env`。
 2. `bash deploy/deploy.sh --dry-run` 检查（无副作用），再执行 `bash deploy/deploy.sh`。
-3. 首次：`bash deploy/init.sh`（可选 `--demo`）→ 扫码绑定管理员 TOTP → 删除 `deploy/.secrets/` 一次性文件并清空 `.env` 中的 `ADMIN_PASSWORD`。
+3. 首次：`bash deploy/init.sh`（可选 `--demo`）→ 用 `ADMIN_EMAIL` 与 `ADMIN_PASSWORD` 对应的账号密码登录（无需扫码/动态码）→ 清空 `.env` 中的 `ADMIN_PASSWORD`。
 4. `bash deploy/smoke.sh`；HTTP 部署（`TLS_MODE=none`、`PUBLIC_URL=http://<host>:<port>`）会自动用 `http://127.0.0.1:${PUBLIC_PORT}` 冒烟。
-5. 公网访问：`https://<PUBLIC_HOST>:<PUBLIC_PORT>`（默认 18080，自签名需确认告警）或 `http://<PUBLIC_HOST>:<PUBLIC_PORT>`（`TLS_MODE=none`）；仅开放该端口到公网。登录页可注册新账号，管理员仍用密码 + TOTP 登录。
+5. 公网访问：`https://<PUBLIC_HOST>:<PUBLIC_PORT>`（默认 18080，自签名需确认告警）或 `http://<PUBLIC_HOST>:<PUBLIC_PORT>`（`TLS_MODE=none`）；仅开放该端口到公网。登录页可注册新账号（注册成功后直接登录），所有账号（含管理员）均为邮箱 + 密码登录。
 
-> 升级已有单用户库前请先执行 `bash deploy/backup.sh`；`0002_multi_user` 会自动把旧业务数据回填给 `ADMIN_EMAIL` 对应管理员。`rollback.sh` 不回滚数据库，回退代码前需恢复升级前备份。
+> **升级已有部署前**请先执行 `bash deploy/backup.sh` 做数据库备份并离线保存匹配的 `VAULT_MASTER_KEY` 版本。`0002_multi_user` 把旧业务数据回填给管理员；`0003_remove_totp` 删除 `mfa_challenges` 表与 `users` 的 TOTP 列，删除的 TOTP 种子不可恢复，但用户 ID/邮箱/密码哈希、业务数据、提醒/通知/设置与保险库密文不变。既有管理员无需重新初始化，直接用原密码登录。`rollback.sh` 不回滚数据库；回退到 0003 之前版本前需停机并用升级前备份恢复数据库。
+
+## 重置密码与旧 TOTP 文件清理
+
+- 在 `.env` 写入新的 `ADMIN_PASSWORD`（12–512 位、非空白、不含 `change-me`）后执行 `bash deploy/init.sh --reset-password`（或 `docker compose exec backend python -m app.scripts.reset_password --email <邮箱>`）。脚本只重置目标用户密码、撤销其全部会话、写审计，不打印密码；完成后清空 `.env` 中密码。
+- `--reset-totp` 已移除：传入时脚本立即提示“TOTP 已移除”并以非零退出，不执行任何重置。
+- 旧部署 `deploy/.secrets/` 中可能残留一次性 QR/URI 文件，可按文件名安全清理（**不递归删除目录**）：
+  ```bash
+  find deploy/.secrets -maxdepth 1 -type f \( -name 'totp-qr.png' -o -name 'totp-*.txt' \) -print -delete
+  ```
+  当前脚本不再读取、生成或打印这些文件。
 
 ## 密钥生成与 `--force` 安全约束
 
@@ -55,7 +65,7 @@
   - `APP_SECRET_KEY` 轮换（全部登录会话失效）；
   - `VAULT_MASTER_KEY` 轮换并**自动保留旧密钥**到 `VAULT_MASTER_KEY_PREVIOUS`、旧版本到 `VAULT_MASTER_KEY_PREVIOUS_VERSION`，同时把 `VAULT_MASTER_KEY_VERSION` 加 1；之后按 `docs/OPERATIONS.md` 第 7 节重启并运行 `rotate_master_key`，验证成功后再移除旧密钥；`VAULT_MASTER_KEY_PREVIOUS` 非空时再次 `--force` 会被拒绝，避免覆盖尚未迁移完成的旧主密钥；
   - `POSTGRES_PASSWORD` **默认保留**：PostgreSQL 数据卷首次初始化后不会因 `.env` 变化而更新角色密码，直接覆盖会导致后端无法连接数据库。确需同时改密时，先在数据库内 `ALTER USER`（或计划重建数据卷），再设置 `GEN_SECRETS_CHANGE_POSTGRES_PASSWORD=yes` 执行 `--force`。
-- 执行前务必离线备份 `.env` 中的 `VAULT_MASTER_KEY` / 版本号与数据库备份；误操作可能导致保险库/TOTP 密文不可解密。
+- 执行前务必离线备份 `.env` 中的 `VAULT_MASTER_KEY` / 版本号与数据库备份；误操作可能导致保险库密文不可解密（主密钥只用于保险库）。
 
 ## 约定与限制
 

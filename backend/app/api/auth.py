@@ -11,7 +11,6 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import (
     CSRF_COOKIE,
-    MFA_COOKIE,
     SESSION_COOKIE,
     AuthContext,
     client_ip,
@@ -19,11 +18,10 @@ from ..deps import (
     ensure_aware,
     get_ctx,
 )
-from ..errors import APIError, VaultDecryptFailed, VaultKeyUnavailable
+from ..errors import APIError
 from ..models import (
     AuditEvent,
     LoginAttempt,
-    MfaChallenge,
     RegistrationAttempt,
     Session as SessionModel,
     User,
@@ -34,12 +32,9 @@ from ..schemas import (
     LoginRequest,
     RegisterRequest,
     StepUpRequest,
-    TotpVerifyRequest,
 )
-from ..security.crypto import VaultCrypto
 from ..security.passwords import hash_password, verify_dummy, verify_password
 from ..security.tokens import constant_time_equal, new_token, token_hmac
-from ..security.totp import verify_code
 from ..serializers import audit, iso, user_agent
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -124,7 +119,6 @@ def _user_public(db: Session, user: User) -> dict:
         "id": str(user.id),
         "email": user.email,
         "timezone": us.timezone if us else "Asia/Shanghai",
-        "totp_enabled": bool(user.totp_enabled),
         "created_at": iso(user.created_at),
     }
 
@@ -166,19 +160,13 @@ def _set_auth_cookies(response: Response, session_token: str, csrf_token: str, m
     )
 
 
-def _clear_mfa_cookie(response: Response) -> None:
-    response.set_cookie(
-        MFA_COOKIE,
-        "",
-        max_age=0,
-        path="/api/v1/auth",
-        secure=get_settings().cookie_secure,
-        httponly=True,
-        samesite="strict",
-    )
-
-
-def _issue_session(db: Session, request: Request, user: User) -> tuple[SessionModel, str, str, timedelta]:
+def _issue_session(
+    db: Session,
+    request: Request,
+    user: User,
+    *,
+    audit_action: str | None = "login_success",
+) -> tuple[SessionModel, str, str, timedelta]:
     settings = get_settings()
     now = utcnow()
     session_token = new_token(32)
@@ -195,7 +183,8 @@ def _issue_session(db: Session, request: Request, user: User) -> tuple[SessionMo
     )
     db.add(session)
     db.flush()
-    audit(db, "login_success", user_id=user.id, session_id=session.id, request=request)
+    if audit_action:
+        audit(db, audit_action, user_id=user.id, session_id=session.id, request=request)
     return session, session_token, csrf_token, absolute
 
 
@@ -217,7 +206,7 @@ def register(payload: RegisterRequest, request: Request, response: Response, db:
         )
         db.commit()
         raise APIError(409, "EMAIL_ALREADY_REGISTERED", "该邮箱已注册")
-    user = User(email=email_lower, password_hash=hash_password(payload.password), totp_enabled=False)
+    user = User(email=email_lower, password_hash=hash_password(payload.password))
     db.add(user)
     try:
         db.flush()
@@ -240,6 +229,9 @@ def register(payload: RegisterRequest, request: Request, response: Response, db:
             request=request,
             metadata={"email_domain": email_lower.split("@")[-1]},
         )
+        session, session_token, csrf_token, absolute = _issue_session(
+            db, request, user, audit_action=None
+        )
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -253,12 +245,12 @@ def register(payload: RegisterRequest, request: Request, response: Response, db:
         )
         db.commit()
         raise APIError(409, "EMAIL_ALREADY_REGISTERED", "该邮箱已注册")
-    return {"user": _user_public(db, user)}
+    _set_auth_cookies(response, session_token, csrf_token, int(absolute.total_seconds()))
+    return _auth_session_payload(db, user, session, csrf_token)
 
 
 @router.post("/login")
 def login(payload: LoginRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    settings = get_settings()
     response.headers["Cache-Control"] = "no-store"
     email_lower = str(payload.email).strip().lower()
     ip = client_ip(request)
@@ -280,110 +272,10 @@ def login(payload: LoginRequest, request: Request, response: Response, db: Sessi
         raise APIError(401, "INVALID_CREDENTIALS", "邮箱或密码不正确")
     if user is None:
         raise APIError(401, "INVALID_CREDENTIALS", "邮箱或密码不正确")
-    if not user.totp_enabled:
-        db.add(LoginAttempt(email_lower=email_lower, ip=ip, success=True))
-        session, session_token, csrf_token, absolute = _issue_session(db, request, user)
-        db.commit()
-        _set_auth_cookies(response, session_token, csrf_token, int(absolute.total_seconds()))
-        _clear_mfa_cookie(response)
-        return {"mfa_required": False, **_auth_session_payload(db, user, session, csrf_token)}
-    if not user.totp_ciphertext or not user.totp_nonce or user.totp_key_version is None:
-        db.add(LoginAttempt(email_lower=email_lower, ip=ip, success=True))
-        db.commit()
-        raise APIError(403, "MFA_NOT_ENROLLED", "尚未绑定动态码，请联系运维重置")
     db.add(LoginAttempt(email_lower=email_lower, ip=ip, success=True))
-    challenge_token = new_token(32)
-    challenge = MfaChallenge(
-        user_id=user.id,
-        token_hash=token_hmac(settings.app_secret_key, challenge_token),
-        expires_at=utcnow() + timedelta(seconds=settings.mfa_challenge_ttl_seconds),
-        attempts=0,
-        max_attempts=5,
-        ip=ip,
-        user_agent=user_agent(request),
-    )
-    db.add(challenge)
-    db.commit()
-    response.set_cookie(
-        MFA_COOKIE,
-        challenge_token,
-        max_age=settings.mfa_challenge_ttl_seconds,
-        path="/api/v1/auth",
-        secure=get_settings().cookie_secure,
-        httponly=True,
-        samesite="strict",
-    )
-    return {"mfa_required": True, "expires_in": settings.mfa_challenge_ttl_seconds}
-
-
-def _totp_failure_limited(db: Session, user_id, window_seconds: int, limit: int) -> None:
-    since = utcnow() - timedelta(seconds=window_seconds)
-    rows = db.scalars(
-        select(AuditEvent.created_at)
-        .where(
-            AuditEvent.action == "totp_failed",
-            AuditEvent.user_id == user_id,
-            AuditEvent.created_at >= since,
-        )
-        .order_by(AuditEvent.created_at.asc())
-    ).all()
-    if len(rows) >= limit:
-        raise _rate_limit_response(ensure_aware(rows[0]), window_seconds)
-
-
-@router.post("/totp/verify")
-def totp_verify(payload: TotpVerifyRequest, request: Request, response: Response, db: Session = Depends(get_db)):
-    settings = get_settings()
-    response.headers["Cache-Control"] = "no-store"
-    token = request.cookies.get(MFA_COOKIE)
-    if not token:
-        raise APIError(401, "MFA_CHALLENGE_INVALID", "验证已过期，请重新登录")
-    challenge = db.scalars(
-        select(MfaChallenge).where(
-            MfaChallenge.token_hash == token_hmac(settings.app_secret_key, token)
-        )
-    ).first()
-    now = utcnow()
-    if (
-        challenge is None
-        or challenge.consumed_at is not None
-        or ensure_aware(challenge.expires_at) <= now
-        or challenge.attempts >= challenge.max_attempts
-    ):
-        _clear_mfa_cookie(response)
-        raise APIError(401, "MFA_CHALLENGE_INVALID", "验证已过期，请重新登录")
-    _totp_failure_limited(db, challenge.user_id, 300, 10)
-    user = db.get(User, challenge.user_id)
-    if user is None or not user.totp_ciphertext or not user.totp_nonce or user.totp_key_version is None:
-        _clear_mfa_cookie(response)
-        raise APIError(401, "MFA_CHALLENGE_INVALID", "验证已过期，请重新登录")
-    crypto = VaultCrypto.from_settings(settings)
-    try:
-        secret = crypto.decrypt_totp(
-            user_id=str(user.id),
-            ciphertext=user.totp_ciphertext,
-            nonce=user.totp_nonce,
-            key_version=user.totp_key_version,
-        )
-    except VaultKeyUnavailable:
-        raise APIError(503, "VAULT_KEY_UNAVAILABLE", "主密钥不可用，请检查配置")
-    except VaultDecryptFailed:
-        raise APIError(500, "VAULT_DECRYPT_FAILED", "动态码校验失败")
-    matched_step = verify_code(
-        secret, payload.code, last_used_step=user.totp_last_used_step, check_replay=True
-    )
-    if matched_step is None:
-        challenge.attempts += 1
-        audit(db, "totp_failed", user_id=user.id, request=request, metadata={})
-        db.commit()
-        raise APIError(401, "TOTP_INVALID", "动态码不正确或已使用")
-    challenge.consumed_at = now
-    user.totp_last_used_step = matched_step
-    user.updated_at = now
     session, session_token, csrf_token, absolute = _issue_session(db, request, user)
     db.commit()
     _set_auth_cookies(response, session_token, csrf_token, int(absolute.total_seconds()))
-    _clear_mfa_cookie(response)
     return _auth_session_payload(db, user, session, csrf_token)
 
 
@@ -454,11 +346,6 @@ def change_password(
         .values(revoked_at=now)
     ).rowcount
     ctx.session.step_up_until = None
-    db.execute(
-        update(MfaChallenge)
-        .where(MfaChallenge.user_id == ctx.user.id, MfaChallenge.consumed_at.is_(None))
-        .values(consumed_at=now)
-    )
     audit(
         db,
         "password_changed",
@@ -490,31 +377,7 @@ def step_up(payload: StepUpRequest, request: Request, response: Response, db: Se
     if len(failures) >= 5:
         raise _rate_limit_response(ensure_aware(failures[0]), 300)
     password_ok = verify_password(ctx.user.password_hash, payload.password)
-    code_ok = False
-    if password_ok and not ctx.user.totp_enabled:
-        code_ok = True
-    elif (
-        password_ok
-        and payload.code is not None
-        and ctx.user.totp_ciphertext
-        and ctx.user.totp_nonce
-        and ctx.user.totp_key_version
-    ):
-        try:
-            secret = VaultCrypto.from_settings(settings).decrypt_totp(
-                user_id=str(ctx.user.id),
-                ciphertext=ctx.user.totp_ciphertext,
-                nonce=ctx.user.totp_nonce,
-                key_version=ctx.user.totp_key_version,
-            )
-            # Step-up re-authenticates within an existing session; it accepts the
-            # current time-window code without consuming the login anti-replay step.
-            code_ok = verify_code(secret, payload.code, check_replay=False) is not None
-        except VaultKeyUnavailable:
-            raise APIError(503, "VAULT_KEY_UNAVAILABLE", "主密钥不可用，请检查配置")
-        except VaultDecryptFailed:
-            code_ok = False
-    if not (password_ok and code_ok):
+    if not password_ok:
         audit(
             db,
             "step_up_failed",
@@ -524,7 +387,7 @@ def step_up(payload: StepUpRequest, request: Request, response: Response, db: Se
             metadata={},
         )
         db.commit()
-        raise APIError(401, "STEP_UP_FAILED", "密码或动态码不正确")
+        raise APIError(400, "STEP_UP_FAILED", "当前密码不正确")
     until = now + timedelta(seconds=settings.step_up_ttl_seconds)
     ctx.session.step_up_until = until
     audit(
@@ -549,7 +412,6 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     for name, path, httponly, samesite in (
         (SESSION_COOKIE, "/", True, "lax"),
         (CSRF_COOKIE, "/", False, "lax"),
-        (MFA_COOKIE, "/api/v1/auth", True, "strict"),
     ):
         response.delete_cookie(name, path=path, secure=get_settings().cookie_secure, httponly=httponly, samesite=samesite)
     response.status_code = 204

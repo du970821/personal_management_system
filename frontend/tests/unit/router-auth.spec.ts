@@ -29,7 +29,6 @@ describe('router auth routes', () => {
           id: 'u1',
           email: 'user@example.invalid',
           timezone: 'Asia/Shanghai',
-          totp_enabled: false,
           created_at: '2026-12-27T00:00:00Z',
         },
         csrf_token: 'csrf-token',

@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +9,8 @@ import type { Brand, PageResult, Tag } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { CATEGORY_LABELS, FIT_LABELS, formatMoney, isHttpUrl } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<Brand[]>([])
 const total = ref(0)
@@ -237,10 +242,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>品牌与常穿尺码</h2>
-      <el-button type="primary" @click="openCreate">新增品牌</el-button>
-    </div>
+    <PageHeader title="品牌与常穿尺码" description="管理品牌、店铺链接与常穿尺码">
+  <el-button type="primary" @click="openCreate">新增品牌</el-button>
+    </PageHeader>
     <p class="hint">常穿尺码用于以后购买时预填，<strong>不会改动任何历史购买记录的尺码</strong>。</p>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索品牌名称/备注" clearable @keyup.enter="load" />
@@ -250,48 +254,50 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column label="品牌" min-width="150">
-          <template #default="{ row }"><strong>{{ row.name }}</strong><div class="hint">{{ row.notes }}</div></template>
-        </el-table-column>
-        <el-table-column label="价格带" width="160">
-          <template #default="{ row }">{{ formatMoney(row.price_min, row.currency) }} ~ {{ formatMoney(row.price_max, row.currency) }}</template>
-        </el-table-column>
-        <el-table-column label="常穿尺码" min-width="180">
-          <template #default="{ row }">
-            <el-tag v-for="s in row.size_profiles" :key="s.category" size="small" class="size-tag">
-              {{ CATEGORY_LABELS[s.category] || s.category }}: {{ s.size_label }}
-            </el-tag>
-            <span v-if="!row.size_profiles.length" class="hint">暂无</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="店铺" min-width="160">
-          <template #default="{ row }">
-            <template v-for="store in row.stores" :key="store.id">
-              <a v-if="isHttpUrl(store.url)" :href="store.url" target="_blank" rel="noopener noreferrer">{{ store.label }}</a>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column label="品牌" min-width="150">
+            <template #default="{ row }"><strong>{{ row.name }}</strong><div class="hint">{{ row.notes }}</div></template>
+          </el-table-column>
+          <el-table-column label="价格带" width="160">
+            <template #default="{ row }">{{ formatMoney(row.price_min, row.currency) }} ~ {{ formatMoney(row.price_max, row.currency) }}</template>
+          </el-table-column>
+          <el-table-column label="常穿尺码" min-width="180">
+            <template #default="{ row }">
+              <el-tag v-for="s in row.size_profiles" :key="s.category" size="small" class="size-tag">
+                {{ CATEGORY_LABELS[s.category] || s.category }}: {{ s.size_label }}
+              </el-tag>
+              <span v-if="!row.size_profiles.length" class="hint">暂无</span>
             </template>
-            <span v-if="!row.stores.length" class="hint">暂无</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="标签" min-width="120">
-          <template #default="{ row }">
-            <el-tag v-for="tag in row.tags" :key="tag.id" size="small" :color="tag.color" effect="plain">{{ tag.name }}</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="270" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton :entity-type="'brand'" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => onFavoriteChanged(row, v)" />
-            <el-button size="small" @click="openDetail(row)">尺码/店铺</el-button>
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTagDialog(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="removeBrand(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+          </el-table-column>
+          <el-table-column label="店铺" min-width="160">
+            <template #default="{ row }">
+              <template v-for="store in row.stores" :key="store.id">
+                <a v-if="isHttpUrl(store.url)" :href="store.url" target="_blank" rel="noopener noreferrer">{{ store.label }}</a>
+              </template>
+              <span v-if="!row.stores.length" class="hint">暂无</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="标签" min-width="120">
+            <template #default="{ row }">
+              <el-tag v-for="tag in row.tags" :key="tag.id" size="small" :color="tag.color" effect="plain">{{ tag.name }}</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="270" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton :entity-type="'brand'" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => onFavoriteChanged(row, v)" />
+              <el-button size="small" @click="openDetail(row)">尺码/店铺</el-button>
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTagDialog(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="removeBrand(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无品牌，先新增一个品牌" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -355,11 +361,37 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.mb { margin-bottom: 12px; }
-.mt { margin-top: 8px; }
-.row-gap { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
-.row-gap .el-input { flex: 1; min-width: 100px; }
-.detail-row { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid #f0f2f5; flex-wrap: wrap; }
-.size-tag { margin: 2px; }
-h4 { margin: 14px 0 6px; }
+.row-gap {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 8px 0;
+}
+
+.row-gap .el-input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.detail-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pms-border);
+  flex-wrap: wrap;
+}
+
+.size-tag {
+  margin: 2px;
+}
+
+h4 {
+  margin: 18px 0 8px;
+  font-size: var(--pms-section-size);
+  font-weight: 600;
+  color: var(--pms-text);
+}
 </style>

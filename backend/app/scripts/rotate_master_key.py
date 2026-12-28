@@ -8,16 +8,16 @@ from sqlalchemy import select
 from ..config import ConfigError, get_settings
 from ..db import get_session_factory
 from ..errors import VaultDecryptFailed, VaultKeyUnavailable
-from ..models import User, VaultItem
+from ..models import VaultItem
 from ..security.crypto import VaultCrypto
 from ..serializers import audit
 from .common import ScriptError
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Rotate vault master key (re-wrap DEKs and TOTP seeds)")
+    parser = argparse.ArgumentParser(description="Rotate vault master key (re-wrap vault DEKs)")
     parser.add_argument("--batch-size", type=int, default=100)
-    parser.add_argument("--verify", action="store_true", help="Only verify all records decrypt with current configuration")
+    parser.add_argument("--verify", action="store_true", help="Only verify all vault records decrypt with current configuration")
     args = parser.parse_args(argv)
     try:
         settings = get_settings()
@@ -26,7 +26,6 @@ def main(argv: list[str] | None = None) -> int:
         current = crypto.current_version
         session_factory = get_session_factory()
         rewrapped = 0
-        totp_migrated = 0
         verified = 0
         with session_factory() as db:
             if not args.verify:
@@ -49,28 +48,6 @@ def main(argv: list[str] | None = None) -> int:
                         item.key_version = version
                         rewrapped += 1
                     db.commit()
-                while True:
-                    users = db.scalars(
-                        select(User).where(
-                            User.totp_enabled.is_(True),
-                            User.totp_key_version.is_not(None),
-                            User.totp_key_version != current,
-                        )
-                    ).all()
-                    if not users:
-                        break
-                    for user in users:
-                        ciphertext, nonce, version = crypto.reencrypt_totp(
-                            user_id=str(user.id),
-                            ciphertext=user.totp_ciphertext,
-                            nonce=user.totp_nonce,
-                            key_version=user.totp_key_version,
-                        )
-                        user.totp_ciphertext = ciphertext
-                        user.totp_nonce = nonce
-                        user.totp_key_version = version
-                        totp_migrated += 1
-                    db.commit()
                 audit(
                     db,
                     "rotate_master_key",
@@ -78,7 +55,6 @@ def main(argv: list[str] | None = None) -> int:
                         "from_versions": crypto.available_versions,
                         "to_version": current,
                         "vault_items": rewrapped,
-                        "totp_seeds": totp_migrated,
                     },
                 )
                 db.commit()
@@ -99,17 +75,7 @@ def main(argv: list[str] | None = None) -> int:
                     alg=item.alg,
                 )
                 verified += 1
-            for user in db.scalars(select(User).where(User.totp_enabled.is_(True))).all():
-                if user.totp_key_version != current:
-                    raise ScriptError("not all TOTP seeds use the current key version")
-                crypto.decrypt_totp(
-                    user_id=str(user.id),
-                    ciphertext=user.totp_ciphertext,
-                    nonce=user.totp_nonce,
-                    key_version=user.totp_key_version,
-                )
-                verified += 1
-        print(f"rewrapped_vault_items={rewrapped} migrated_totp_seeds={totp_migrated} verified_records={verified}")
+        print(f"rewrapped_vault_items={rewrapped} verified_records={verified}")
         return 0
     except (ScriptError, ConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)

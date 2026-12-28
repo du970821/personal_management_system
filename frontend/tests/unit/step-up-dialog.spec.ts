@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
@@ -13,34 +13,31 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
-function sessionFor(totpEnabled: boolean) {
-  return {
-    user: {
-      id: 'u1',
-      email: 'user@example.invalid',
-      timezone: 'Asia/Shanghai',
-      totp_enabled: totpEnabled,
-      created_at: '2026-12-27T00:00:00Z',
-    },
-    csrf_token: 'csrf-token',
-    session: {
-      expires_at: '2026-12-27T12:00:00Z',
-      idle_expires_in_seconds: 7200,
-      step_up_until: null,
-    },
-  }
+const session = {
+  user: {
+    id: 'u1',
+    email: 'user@example.invalid',
+    timezone: 'Asia/Shanghai',
+    created_at: '2026-12-27T00:00:00Z',
+  },
+  csrf_token: 'csrf-token',
+  session: {
+    expires_at: '2026-12-27T12:00:00Z',
+    idle_expires_in_seconds: 7200,
+    step_up_until: null,
+  },
 }
 
-function mountDialog(totpEnabled: boolean) {
+function mountDialog() {
   const pinia = createPinia()
   setActivePinia(pinia)
   const auth = useAuthStore(pinia)
-  auth.applySession(sessionFor(totpEnabled))
+  auth.applySession(session)
   const wrapper = mount(StepUpDialog, {
     props: { modelValue: true },
     global: { plugins: [pinia, ElementPlus], stubs: { teleport: true } },
   })
-  return { wrapper, pinia }
+  return { wrapper, pinia, auth }
 }
 
 function findInput(wrapper: ReturnType<typeof mount>, testId: string) {
@@ -50,43 +47,36 @@ function findInput(wrapper: ReturnType<typeof mount>, testId: string) {
 }
 
 describe('StepUpDialog', () => {
-  beforeEach(() => {
-    vi.unstubAllGlobals()
-  })
-
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  it('requires and sends the TOTP code for TOTP-enabled administrators', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ step_up_until: '2026-12-27T01:00:00Z' }))
-    vi.stubGlobal('fetch', fetchMock)
-    const { wrapper } = mountDialog(true)
+  it('only renders a current-password field and no TOTP copy', async () => {
+    const { wrapper } = mountDialog()
     await flushPromises()
-    expect(wrapper.find('[data-testid="stepup-code"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="stepup-code"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toMatch(/totp|动态码|验证器/i)
+    expect(wrapper.text()).toContain('当前密码')
+    wrapper.unmount()
+  })
+
+  it('requires a password before submitting', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { wrapper } = mountDialog()
+    await flushPromises()
     await wrapper.find('[data-testid="stepup-submit"]').trigger('click')
     await flushPromises()
     expect(fetchMock).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('请输入当前密码')
-
-    await findInput(wrapper, 'stepup-password').setValue('Strong-Password-123')
-    await findInput(wrapper, 'stepup-code').setValue('123456')
-    await wrapper.find('[data-testid="stepup-submit"]').trigger('click')
-    await flushPromises()
-    expect(fetchMock).toHaveBeenCalledTimes(1)
-    const [url, init] = fetchMock.mock.calls[0]
-    expect(url).toBe('/api/v1/auth/step-up')
-    expect(JSON.parse(init.body)).toEqual({ password: 'Strong-Password-123', code: '123456' })
-    expect(wrapper.emitted('success')).toBeTruthy()
     wrapper.unmount()
   })
 
-  it('hides the code field and sends only the password for users without TOTP', async () => {
+  it('submits only the current password and emits success', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ step_up_until: '2026-12-27T01:00:00Z' }))
     vi.stubGlobal('fetch', fetchMock)
-    const { wrapper } = mountDialog(false)
+    const { wrapper, auth } = mountDialog()
     await flushPromises()
-    expect(wrapper.find('[data-testid="stepup-code"]').exists()).toBe(false)
     await findInput(wrapper, 'stepup-password').setValue('Strong-Password-123')
     await wrapper.find('[data-testid="stepup-submit"]').trigger('click')
     await flushPromises()
@@ -95,18 +85,48 @@ describe('StepUpDialog', () => {
     expect(url).toBe('/api/v1/auth/step-up')
     expect(JSON.parse(init.body)).toEqual({ password: 'Strong-Password-123' })
     expect(wrapper.emitted('success')).toBeTruthy()
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
+    expect(auth.session?.step_up_until).toBe('2026-12-27T01:00:00Z')
     wrapper.unmount()
   })
 
-  it('requires a password before submitting', async () => {
-    const fetchMock = vi.fn()
+  it('keeps the dialog and session on 400 STEP_UP_FAILED', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse(
+        {
+          error: {
+            code: 'STEP_UP_FAILED',
+            message: '当前密码不正确',
+            details: null,
+            request_id: 'req_1',
+          },
+        },
+        400,
+      ),
+    )
     vi.stubGlobal('fetch', fetchMock)
-    const { wrapper } = mountDialog(false)
+    const { wrapper, auth } = mountDialog()
     await flushPromises()
+    await findInput(wrapper, 'stepup-password').setValue('wrong-password-123')
     await wrapper.find('[data-testid="stepup-submit"]').trigger('click')
     await flushPromises()
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(wrapper.text()).toContain('请输入当前密码')
+    expect(wrapper.find('[data-testid="stepup-error"]').text()).toContain('当前密码不正确')
+    expect(wrapper.emitted('success')).toBeFalsy()
+    expect(wrapper.emitted('update:modelValue')).toBeFalsy()
+    expect(auth.user?.email).toBe('user@example.invalid')
+    wrapper.unmount()
+  })
+
+  it('clears password and error when closed', async () => {
+    const { wrapper } = mountDialog()
+    await flushPromises()
+    await findInput(wrapper, 'stepup-password').setValue('Strong-Password-123')
+    await wrapper.find('[data-testid="stepup-submit"]').trigger('click')
+    await flushPromises()
+    const cancel = wrapper.findAll('button').find((b) => b.text() === '取消')
+    expect(cancel).toBeTruthy()
+    await cancel!.trigger('click')
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual([false])
     wrapper.unmount()
   })
 })

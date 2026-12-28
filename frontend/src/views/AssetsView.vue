@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +9,8 @@ import type { Asset, PageResult, Tag } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { ASSET_STATUS_LABELS, parseRemindDays } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<Asset[]>([])
 const total = ref(0)
@@ -163,10 +168,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>设备与保修</h2>
-      <el-button type="primary" @click="openCreate">新增设备</el-button>
-    </div>
+    <PageHeader title="设备与保修" description="记录设备、购买与保修信息">
+  <el-button type="primary" @click="openCreate">新增设备</el-button>
+    </PageHeader>
     <p class="hint">不保存序列号和附件；敏感标识（如序列号）请存入密钥保险库。到期日为空时不生成到期提醒。</p>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索名称/厂商/型号/位置" clearable @keyup.enter="load" />
@@ -179,30 +183,32 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column label="设备" min-width="160">
-          <template #default="{ row }"><strong>{{ row.name }}</strong><div class="hint">{{ row.manufacturer }} {{ row.model }}</div></template>
-        </el-table-column>
-        <el-table-column label="购买日期" width="110"><template #default="{ row }">{{ row.purchase_date || '-' }}</template></el-table-column>
-        <el-table-column label="保修到期" width="150">
-          <template #default="{ row }"><span :class="row.warranty_expires_on ? '' : 'hint'">{{ row.warranty_expires_on || '无' }}</span></template>
-        </el-table-column>
-        <el-table-column label="存放位置" width="110"><template #default="{ row }">{{ row.location || '-' }}</template></el-table-column>
-        <el-table-column label="状态" width="90"><template #default="{ row }">{{ ASSET_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
-        <el-table-column label="提醒" width="80"><template #default="{ row }">{{ row.reminders_enabled ? '开启' : '关闭' }}</template></el-table-column>
-        <el-table-column label="操作" width="240" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton entity-type="asset" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTag(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column label="设备" min-width="160">
+            <template #default="{ row }"><strong>{{ row.name }}</strong><div class="hint">{{ row.manufacturer }} {{ row.model }}</div></template>
+          </el-table-column>
+          <el-table-column label="购买日期" width="110"><template #default="{ row }">{{ row.purchase_date || '-' }}</template></el-table-column>
+          <el-table-column label="保修到期" width="150">
+            <template #default="{ row }"><span :class="row.warranty_expires_on ? '' : 'hint'">{{ row.warranty_expires_on || '无' }}</span></template>
+          </el-table-column>
+          <el-table-column label="存放位置" width="110"><template #default="{ row }">{{ row.location || '-' }}</template></el-table-column>
+          <el-table-column label="状态" width="90"><template #default="{ row }">{{ ASSET_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
+          <el-table-column label="提醒" width="80"><template #default="{ row }">{{ row.reminders_enabled ? '开启' : '关闭' }}</template></el-table-column>
+          <el-table-column label="操作" width="240" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton entity-type="asset" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTag(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无设备" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -210,11 +216,11 @@ onMounted(async () => {
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑设备' : '新增设备'" width="580px">
       <el-form label-position="top">
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="名称"><el-input v-model="form.name" maxlength="120" /></el-form-item>
           <el-form-item label="品类"><el-input v-model="form.category" maxlength="80" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="厂商"><el-input v-model="form.manufacturer" maxlength="120" /></el-form-item>
           <el-form-item label="型号"><el-input v-model="form.model" maxlength="120" /></el-form-item>
           <el-form-item label="状态">
@@ -223,16 +229,16 @@ onMounted(async () => {
             </el-select>
           </el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="购买日期"><el-date-picker v-model="form.purchase_date" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
           <el-form-item label="购买价格"><el-input v-model="form.purchase_price" /></el-form-item>
           <el-form-item label="保修到期日"><el-date-picker v-model="form.warranty_expires_on" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="保修服务方"><el-input v-model="form.warranty_provider" maxlength="200" /></el-form-item>
           <el-form-item label="存放位置"><el-input v-model="form.location" maxlength="200" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="启用到期提醒"><el-switch v-model="form.reminders_enabled" /></el-form-item>
           <el-form-item label="提前天数"><el-input v-model="form.remind_days" placeholder="7,1,0" /></el-form-item>
         </div>
@@ -248,7 +254,3 @@ onMounted(async () => {
   </div>
 </template>
 
-<style scoped>
-.mb { margin-bottom: 12px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-</style>

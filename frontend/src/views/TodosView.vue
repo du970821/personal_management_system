@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +9,8 @@ import type { PageResult, Tag, Todo } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { TODO_STATUS_LABELS, formatDateTime } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<Todo[]>([])
 const total = ref(0)
@@ -138,10 +143,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>待办</h2>
-      <el-button type="primary" @click="openCreate">新增待办</el-button>
-    </div>
+    <PageHeader title="待办" description="管理待办、优先级与提醒时间">
+  <el-button type="primary" @click="openCreate">新增待办</el-button>
+    </PageHeader>
     <p class="hint">设置提醒时间后，到点会生成站内通知，并按已启用的外发渠道发送提醒。</p>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索标题/备注" clearable @keyup.enter="load" />
@@ -154,33 +158,35 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column label="待办" min-width="170">
-          <template #default="{ row }">
-            <strong :class="row.status === 'done' ? 'hint' : ''">{{ row.title }}</strong>
-            <div class="hint">{{ row.note }}</div>
-          </template>
-        </el-table-column>
-        <el-table-column label="到期时间" width="170"><template #default="{ row }">{{ formatDateTime(row.due_at) }}</template></el-table-column>
-        <el-table-column label="提醒时间" width="170"><template #default="{ row }">{{ formatDateTime(row.remind_at) }}</template></el-table-column>
-        <el-table-column prop="priority" label="优先级" width="80" />
-        <el-table-column label="状态" width="90"><template #default="{ row }">{{ TODO_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
-        <el-table-column label="操作" width="350" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton entity-type="todo" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-            <el-button v-if="row.status === 'open'" size="small" type="success" @click="setStatus(row, 'done')">完成</el-button>
-            <el-button v-else size="small" @click="setStatus(row, 'open')">重开</el-button>
-            <el-button v-if="row.status === 'open'" size="small" @click="setStatus(row, 'cancelled')">取消</el-button>
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTag(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column label="待办" min-width="170">
+            <template #default="{ row }">
+              <strong :class="row.status === 'done' ? 'hint' : ''">{{ row.title }}</strong>
+              <div class="hint">{{ row.note }}</div>
+            </template>
+          </el-table-column>
+          <el-table-column label="到期时间" width="170"><template #default="{ row }">{{ formatDateTime(row.due_at) }}</template></el-table-column>
+          <el-table-column label="提醒时间" width="170"><template #default="{ row }">{{ formatDateTime(row.remind_at) }}</template></el-table-column>
+          <el-table-column prop="priority" label="优先级" width="80" />
+          <el-table-column label="状态" width="90"><template #default="{ row }">{{ TODO_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
+          <el-table-column label="操作" width="350" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton entity-type="todo" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+              <el-button v-if="row.status === 'open'" size="small" type="success" @click="setStatus(row, 'done')">完成</el-button>
+              <el-button v-else size="small" @click="setStatus(row, 'open')">重开</el-button>
+              <el-button v-if="row.status === 'open'" size="small" @click="setStatus(row, 'cancelled')">取消</el-button>
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTag(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无待办" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -189,11 +195,11 @@ onMounted(async () => {
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑待办' : '新增待办'" width="520px">
       <el-form label-position="top">
         <el-form-item label="标题"><el-input v-model="form.title" maxlength="120" /></el-form-item>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="到期时间"><el-date-picker v-model="form.due_at" type="datetime" value-format="YYYY-MM-DD[T]HH:mm:ss[Z]" style="width: 100%" /></el-form-item>
           <el-form-item label="提醒时间"><el-date-picker v-model="form.remind_at" type="datetime" value-format="YYYY-MM-DD[T]HH:mm:ss[Z]" style="width: 100%" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="优先级（1-5）"><el-input-number v-model="form.priority" :min="1" :max="5" /></el-form-item>
           <el-form-item label="状态">
             <el-select v-model="form.status" style="width: 100%">
@@ -213,7 +219,3 @@ onMounted(async () => {
   </div>
 </template>
 
-<style scoped>
-.mb { margin-bottom: 12px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-</style>

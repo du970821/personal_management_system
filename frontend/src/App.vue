@@ -19,6 +19,8 @@ setStepUpHandler(
 )
 
 setUnauthorizedHandler(() => {
+  // Initial /auth/me probe for anonymous visitors is not an expired session.
+  if (!auth.user) return
   auth.clear()
   const current = router.currentRoute.value
   if (current.path !== '/login') {
@@ -50,7 +52,3 @@ function onStepUpSuccess() {
     @success="onStepUpSuccess"
   />
 </template>
-
-<style>
-@import './styles/main.css';
-</style>

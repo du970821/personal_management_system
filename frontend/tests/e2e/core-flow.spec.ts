@@ -1,60 +1,18 @@
 import { expect, test } from '@playwright/test'
-import crypto from 'node:crypto'
-import fs from 'node:fs'
-import { URLSearchParams } from 'node:url'
 
 const email = process.env.E2E_EMAIL || ''
 const password = process.env.E2E_PASSWORD || ''
-const secretFile = process.env.E2E_TOTP_SECRET_FILE || ''
-
-function readSecret(): string {
-  const uri = fs.readFileSync(secretFile, 'utf-8').trim()
-  const query = new URLSearchParams(uri.split('?')[1] || '')
-  const secret = query.get('secret')
-  if (!secret) throw new Error('E2E_TOTP_SECRET_FILE does not contain a secret')
-  return secret
-}
-
-function totp(secret: string, offset = 0): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-  let bits = ''
-  for (const ch of secret.replace(/=+$/, '').toUpperCase()) {
-    const idx = alphabet.indexOf(ch)
-    if (idx < 0) throw new Error('invalid base32 secret')
-    bits += idx.toString(2).padStart(5, '0')
-  }
-  const bytes: number[] = []
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2))
-  const counter = Math.floor(Date.now() / 1000 / 30) + offset
-  const msg = Buffer.alloc(8)
-  msg.writeBigUInt64BE(BigInt(counter))
-  const digest = crypto.createHmac('sha1', Buffer.from(bytes)).update(msg).digest()
-  const off = digest[digest.length - 1] & 0x0f
-  const value = (digest.readUInt32BE(off) & 0x7fffffff) % 1000000
-  return value.toString().padStart(6, '0')
-}
 
 async function login(page: import('@playwright/test').Page) {
   await page.goto('/login')
   await page.getByTestId('login-email').fill(email)
   await page.getByTestId('login-password').fill(password)
   await page.getByTestId('login-submit').click()
-  const secret = readSecret()
-  for (const off of [0, 1, -1]) {
-    await page.getByTestId('login-code').fill(totp(secret, off))
-    await page.getByTestId('login-verify').click()
-    try {
-      await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 4000 })
-      return
-    } catch {
-      // try next time step within the +-1 window
-    }
-  }
-  throw new Error('TOTP login failed')
+  await page.waitForURL((url) => !url.pathname.startsWith('/login'))
 }
 
 test.describe('core flows', () => {
-  test.skip(!email || !password || !secretFile, 'Set E2E_EMAIL, E2E_PASSWORD, E2E_TOTP_SECRET_FILE to run E2E')
+  test.skip(!email || !password, 'Set E2E_EMAIL and E2E_PASSWORD to run E2E')
 
   test('login, purchase snapshot, vault step-up reveal, storage/console cleanliness, logout', async ({ page, context }) => {
     const consoleMessages: string[] = []
@@ -96,7 +54,6 @@ test.describe('core flows', () => {
     await page.getByRole('button', { name: '保存' }).click()
     // Step-up dialog appears due to 403 STEP_UP_REQUIRED retry mechanism
     await page.getByTestId('stepup-password').fill(password)
-    await page.getByTestId('stepup-code').fill(totp(readSecret(), 1))
     await page.getByTestId('stepup-submit').click()
     await expect(page.getByText(canary)).toHaveCount(0)
     await page.getByRole('button', { name: '查看' }).first().click()

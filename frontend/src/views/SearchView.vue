@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
 import { onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +8,7 @@ import type { PageResult, SearchResult, Tag } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { ENTITY_TYPE_LABELS, formatDateTime } from '@/utils/format'
+import { highlightParts } from '@/utils/highlight'
 
 const route = useRoute()
 const router = useRouter()
@@ -97,9 +100,7 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>全局搜索</h2>
-    </div>
+    <PageHeader title="全局搜索" description="跨业务数据搜索（保险库仅匹配公开元数据）" />
     <div class="toolbar">
       <el-input v-model="filter.q" placeholder="搜索名称/备注（保险库仅搜索公开元数据）" clearable @keyup.enter="applySearch" />
       <el-button type="primary" @click="applySearch">搜索</el-button>
@@ -118,9 +119,7 @@ onMounted(async () => {
         <el-checkbox v-model="filter.favorite">仅收藏</el-checkbox>
       </div>
     </el-card>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="search">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="search" />
     <el-empty v-if="!filter.q" description="请输入关键词开始搜索" />
     <el-card v-else v-loading="loading">
       <el-empty v-if="!loading && items.length === 0" description="没有找到匹配结果">
@@ -130,8 +129,18 @@ onMounted(async () => {
         <div class="result-main">
           <el-tag size="small">{{ ENTITY_TYPE_LABELS[item.entity_type] || item.entity_type }}</el-tag>
           <el-tag v-if="item.entity_type === 'vault_item'" size="small" type="warning" effect="plain">仅元数据</el-tag>
-          <router-link :to="item.link" class="result-title">{{ item.title }}</router-link>
-          <span class="hint">{{ item.subtitle }}</span>
+          <router-link :to="item.link" class="result-title">
+            <template v-for="(part, idx) in highlightParts(item.title, filter.q)" :key="idx">
+              <mark v-if="part.match" class="hl">{{ part.text }}</mark>
+              <span v-else>{{ part.text }}</span>
+            </template>
+          </router-link>
+          <span class="hint">
+            <template v-for="(part, idx) in highlightParts(item.subtitle, filter.q)" :key="idx">
+              <mark v-if="part.match" class="hl">{{ part.text }}</mark>
+              <span v-else>{{ part.text }}</span>
+            </template>
+          </span>
           <div class="result-meta">
             <el-tag v-for="tag in item.tags" :key="tag.id" size="small" effect="plain" :color="tag.color">{{ tag.name }}</el-tag>
             <span class="hint">{{ formatDateTime(item.updated_at) }}</span>
@@ -151,12 +160,71 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-.mb { margin-bottom: 12px; }
-.chips { margin-bottom: 8px; overflow-x: auto; }
-.result-row { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0f2f5; flex-wrap: wrap; }
-.result-main { min-width: 0; flex: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.result-title { font-weight: 600; color: #303133; text-decoration: none; }
-.result-title:hover { color: #409eff; }
-.result-meta { width: 100%; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.result-actions { display: flex; gap: 6px; align-items: center; }
+.chips {
+  margin-bottom: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chips :deep(.el-checkbox-group) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.result-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--pms-border);
+  flex-wrap: wrap;
+}
+
+.result-row:last-of-type {
+  border-bottom: 0;
+}
+
+.result-main {
+  min-width: 0;
+  flex: 1 1 240px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.result-title {
+  font-weight: 600;
+  color: var(--pms-text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.result-title:hover {
+  color: var(--pms-primary);
+}
+
+.result-meta {
+  width: 100%;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.result-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.hl {
+  background: var(--pms-primary-soft);
+  color: var(--pms-primary-hover);
+  border-radius: 4px;
+  padding: 0 2px;
+}
 </style>

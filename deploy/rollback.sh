@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 回滚到上一提交并重建容器
 # 注意：本脚本只回退代码并重建容器，不会回滚数据库迁移/数据。
-# 涉及不兼容迁移的发布回滚前必须先备份；回滚后如 schema 不兼容，请恢复匹配的数据库备份。
+# 涉及不兼容迁移（如 0003_remove_totp 删除 TOTP 列/表）的发布回滚前必须先备份；
+# 回滚代码前需停机并用升级前备份恢复数据库，且离线保存匹配的 VAULT_MASTER_KEY 版本。
 set -euo pipefail
 
 APP_DIR="${APP_DIR:-/opt/personal_management_system}"

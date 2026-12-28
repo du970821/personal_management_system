@@ -179,5 +179,5 @@ for note in notes:
     print(f"notice: {note}")
 PY
 
-echo "请立即离线备份 deploy/.env 中的 VAULT_MASTER_KEY 与 VAULT_MASTER_KEY_VERSION；丢失主密钥将无法解密保险库与 TOTP 种子。"
+echo "请立即离线备份 deploy/.env 中的 VAULT_MASTER_KEY 与 VAULT_MASTER_KEY_VERSION；丢失主密钥将无法解密保险库密文。"
 echo "请勿把 deploy/.env 提交到 Git。"

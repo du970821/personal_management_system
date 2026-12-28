@@ -6,6 +6,8 @@ import { ApiError, api, downloadFile, errorMessage } from '@/api/http'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
 import type { Settings, Tag } from '@/api/types'
+import PageError from '@/components/PageError.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import { formatDateTime, parseRemindDays } from '@/utils/format'
 
 const router = useRouter()
@@ -125,7 +127,7 @@ async function changePassword() {
 const tags = ref<Tag[]>([])
 const tagDialogVisible = ref(false)
 const tagEditingId = ref<string | null>(null)
-const tagForm = reactive({ name: '', color: '#409EFF' })
+const tagForm = reactive({ name: '', color: '#2563EB' })
 
 async function load() {
   loading.value = true
@@ -205,7 +207,7 @@ async function doExport() {
 function openTagCreate() {
   tagEditingId.value = null
   tagForm.name = ''
-  tagForm.color = '#409EFF'
+  tagForm.color = '#2563EB'
   tagDialogVisible.value = true
 }
 
@@ -268,64 +270,69 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>设置</h2>
-      <el-button @click="load">刷新</el-button>
-    </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageHeader title="设置" description="管理账户提醒、修改密码、导出数据与标签。">
+      <el-button :loading="loading" @click="load">刷新</el-button>
+    </PageHeader>
+    <PageError :message="error" @retry="load" />
     <el-skeleton v-if="loading && !settings" :rows="6" animated />
     <template v-else-if="settings">
       <el-card class="mb">
-        <template #header><strong>账户与提醒</strong></template>
+        <template #header><span class="section-title">账户与提醒</span></template>
         <el-form label-position="top">
-          <div class="grid-row">
+          <div class="form-grid">
             <el-form-item label="登录邮箱"><el-input :model-value="auth.user?.email || ''" disabled /></el-form-item>
             <el-form-item label="时区（IANA）"><el-input v-model="form.timezone" placeholder="Asia/Shanghai" /></el-form-item>
             <el-form-item label="通知邮箱"><el-input v-model="form.notification_email" placeholder="notify@example.invalid" /></el-form-item>
           </div>
-          <el-form-item label="默认提前天数（逗号分隔，0-365，最多 5 个）"><el-input v-model="form.default_remind_days" placeholder="7,1,0" /></el-form-item>
+          <el-form-item label="默认提前天数（逗号分隔，0-365，最多 5 个）">
+            <el-input v-model="form.default_remind_days" placeholder="7,1,0" />
+          </el-form-item>
         </el-form>
         <el-divider content-position="left">提醒渠道</el-divider>
         <div class="channel-row">
-          <div>
+          <div class="channel-name">
             <strong>邮件 SMTP</strong>
             <el-tag :type="settings.channels.smtp.configured ? 'success' : 'info'" size="small">
               {{ settings.channels.smtp.configured ? '已配置' : '未配置' }}
             </el-tag>
           </div>
-          <el-switch v-model="form.email_enabled" :disabled="!settings.channels.smtp.configured" />
-          <el-button :disabled="!settings.channels.smtp.configured" :loading="testing === 'email'" @click="testChannel('email')">发送测试邮件</el-button>
+          <div class="channel-actions">
+            <el-switch v-model="form.email_enabled" :disabled="!settings.channels.smtp.configured" aria-label="启用邮件提醒" />
+            <el-button :disabled="!settings.channels.smtp.configured" :loading="testing === 'email'" @click="testChannel('email')">发送测试邮件</el-button>
+          </div>
         </div>
         <div class="channel-row">
-          <div>
+          <div class="channel-name">
             <strong>飞书机器人</strong>
             <el-tag :type="settings.channels.feishu.configured ? 'success' : 'info'" size="small">
               {{ settings.channels.feishu.configured ? '已配置' : '未配置' }}
             </el-tag>
           </div>
-          <el-switch v-model="form.feishu_enabled" :disabled="!settings.channels.feishu.configured" />
-          <el-button :disabled="!settings.channels.feishu.configured" :loading="testing === 'feishu'" @click="testChannel('feishu')">发送测试消息</el-button>
+          <div class="channel-actions">
+            <el-switch v-model="form.feishu_enabled" :disabled="!settings.channels.feishu.configured" aria-label="启用飞书提醒" />
+            <el-button :disabled="!settings.channels.feishu.configured" :loading="testing === 'feishu'" @click="testChannel('feishu')">发送测试消息</el-button>
+          </div>
         </div>
         <div class="channel-row">
-          <div>
+          <div class="channel-name">
             <strong>通用 Webhook</strong>
             <el-tag :type="settings.channels.webhook.configured ? 'success' : 'info'" size="small">
               {{ settings.channels.webhook.configured ? '已配置' : '未配置' }}
             </el-tag>
           </div>
-          <el-switch v-model="form.webhook_enabled" :disabled="!settings.channels.webhook.configured" />
-          <el-button :disabled="!settings.channels.webhook.configured" :loading="testing === 'webhook'" @click="testChannel('webhook')">发送测试消息</el-button>
+          <div class="channel-actions">
+            <el-switch v-model="form.webhook_enabled" :disabled="!settings.channels.webhook.configured" aria-label="启用 Webhook 提醒" />
+            <el-button :disabled="!settings.channels.webhook.configured" :loading="testing === 'webhook'" @click="testChannel('webhook')">发送测试消息</el-button>
+          </div>
         </div>
         <p class="hint">渠道是否已配置只显示“已配置/未配置”，不会展示主机、用户名、Webhook URL 或任何密钥。环境变量修改后需重启后端容器生效。</p>
         <el-button type="primary" :loading="saving" @click="save">保存设置</el-button>
       </el-card>
 
       <el-card class="mb">
-        <template #header><strong>修改密码</strong></template>
+        <template #header><span class="section-title">修改密码</span></template>
         <el-form label-position="top" @submit.prevent="changePassword">
-          <div class="grid-row">
+          <div class="form-grid">
             <el-form-item label="当前密码" :error="passwordFieldErrors.current">
               <el-input
                 v-model="passwordForm.current"
@@ -392,31 +399,35 @@ onBeforeUnmount(() => {
       </el-card>
 
       <el-card class="mb">
-        <template #header><strong>数据导出</strong></template>
-        <p class="hint">导出 JSON 不包含密钥本体、密文、密码哈希、TOTP、会话、登录尝试或审计详情；恢复请使用数据库备份，不使用该 JSON。</p>
+        <template #header><span class="section-title">数据导出</span></template>
+        <p class="hint">导出 JSON 不包含密钥本体、密文、密码哈希、会话、登录尝试或审计详情；恢复请使用数据库备份，不使用该 JSON。</p>
         <el-button type="primary" @click="exportVisible = true">导出数据</el-button>
       </el-card>
 
       <el-card class="mb">
-        <template #header><strong>安全信息</strong></template>
-        <p><strong>主密钥版本：</strong>{{ settings.vault.key_version }}（可用版本：{{ settings.vault.available_versions.join(', ') }}）</p>
-        <p><strong>保险库条目数：</strong>{{ settings.vault.item_count }}</p>
-        <p><strong>应用版本：</strong>{{ settings.app.version }} · <strong>访问地址：</strong>{{ settings.app.public_url }}</p>
-        <p class="hint">密码可在本页“修改密码”中自助修改；动态码（TOTP）丢失仍需运维在服务器执行脚本重置，不提供在线重置。主密钥必须离线备份，丢失后保险库与 TOTP 种子无法恢复。</p>
+        <template #header><span class="section-title">安全信息</span></template>
+        <div class="security-info">
+          <p><strong>主密钥版本：</strong>{{ settings.vault.key_version }}（可用版本：{{ settings.vault.available_versions.join(', ') }}）</p>
+          <p><strong>保险库条目数：</strong>{{ settings.vault.item_count }}</p>
+          <p><strong>应用版本：</strong>{{ settings.app.version }} · <strong>访问地址：</strong>{{ settings.app.public_url }}</p>
+          <p class="hint">密码可在本页“修改密码”中自助修改，其他会话会立即失效；主密钥必须离线备份，丢失后仅保险库密文无法恢复，其他业务数据不受影响。</p>
+        </div>
         <el-button @click="logout">退出登录</el-button>
       </el-card>
 
       <el-card>
         <template #header>
           <div class="card-header-row">
-            <strong>标签管理</strong>
+            <span class="section-title">标签管理</span>
             <el-button size="small" type="primary" @click="openTagCreate">新增标签</el-button>
           </div>
         </template>
-        <el-empty v-if="tags.length === 0" description="暂无标签" />
+        <el-empty v-if="tags.length === 0" description="暂无标签" :image-size="80">
+          <el-button type="primary" @click="openTagCreate">新增标签</el-button>
+        </el-empty>
         <div v-for="tag in tags" :key="tag.id" class="tag-row">
           <span><el-tag :color="tag.color" effect="dark">{{ tag.name }}</el-tag></span>
-          <span>
+          <span class="row-actions">
             <el-button size="small" @click="openTagEdit(tag)">编辑</el-button>
             <el-button size="small" type="danger" @click="removeTag(tag)">删除</el-button>
           </span>
@@ -447,11 +458,50 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.mb { margin-bottom: 16px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-.channel-row { display: flex; align-items: center; gap: 16px; padding: 8px 0; flex-wrap: wrap; }
-.channel-row > div { min-width: 180px; display: flex; gap: 8px; align-items: center; }
-.card-header-row { display: flex; justify-content: space-between; align-items: center; }
-.tag-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #f0f2f5; }
-.field-error { margin-top: 4px; font-size: 12px; color: #f56c6c; }
+.channel-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--pms-border);
+}
+
+.channel-row:last-of-type {
+  border-bottom: 0;
+}
+
+.channel-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.channel-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.security-info p {
+  margin: 0 0 8px;
+}
+
+.tag-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--pms-border);
+  flex-wrap: wrap;
+}
+
+.tag-row:last-child {
+  border-bottom: 0;
+}
 </style>

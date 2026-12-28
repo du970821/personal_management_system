@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { api, errorMessage } from '@/api/http'
@@ -40,34 +42,34 @@ onMounted(load)
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>仪表盘</h2>
-      <div>
-        <el-button @click="router.push('/purchases')">新增购买</el-button>
-        <el-button @click="router.push('/subscriptions')">新增订阅</el-button>
-        <el-button @click="router.push('/todos')">新增待办</el-button>
-        <el-button @click="router.push('/vault')">保险库</el-button>
-      </div>
-    </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageHeader title="仪表盘" description="近期概览与即将到期事项">
+      <el-button @click="router.push('/purchases')">新增购买</el-button>
+      <el-button @click="router.push('/subscriptions')">新增订阅</el-button>
+      <el-button @click="router.push('/todos')">新增待办</el-button>
+      <el-button type="primary" @click="router.push('/vault')">保险库</el-button>
+    </PageHeader>
+    <PageError :message="error" @retry="load" />
     <el-skeleton v-if="loading && !data" :rows="6" animated />
     <template v-else-if="data">
       <div class="cards">
-        <el-card v-for="card in countCards" :key="card.key" shadow="hover" class="count-card" @click="router.push(card.link)">
-          <div class="count-value">{{ data.counts[card.key] ?? 0 }}</div>
-          <div class="count-label">{{ card.label }}</div>
-        </el-card>
+        <router-link v-for="card in countCards" :key="card.key" :to="card.link" class="count-card">
+          <span class="count-value">{{ data.counts[card.key] ?? 0 }}</span>
+          <span class="count-label">{{ card.label }}</span>
+        </router-link>
       </div>
       <el-card class="section-card">
-        <template #header><strong>即将到来（30 天内及逾期）</strong></template>
-        <el-empty v-if="data.upcoming.length === 0" description="暂无即将到期或待办事项" />
+        <template #header><span class="section-title">即将到来（30 天内及逾期）</span></template>
+        <el-empty v-if="data.upcoming.length === 0" description="暂无即将到期或待办事项" :image-size="80">
+          <div class="empty-actions">
+            <el-button type="primary" @click="router.push('/subscriptions')">新增订阅</el-button>
+            <el-button @click="router.push('/todos')">新增待办</el-button>
+          </div>
+        </el-empty>
         <div v-else class="table-wrap">
           <el-table :data="data.upcoming" stripe>
             <el-table-column prop="title" label="事项" min-width="180" />
-            <el-table-column prop="date" label="日期" width="120" />
-            <el-table-column label="剩余" width="120">
+            <el-table-column prop="date" label="日期" class-name="numeric-cell" width="120" />
+            <el-table-column label="剩余" class-name="numeric-cell" width="120">
               <template #default="{ row }">
                 <span :class="row.days_until < 0 ? 'danger-text' : row.days_until <= 3 ? 'warn-text' : 'ok-text'">
                   {{ daysLabel(row.days_until) }}
@@ -81,10 +83,16 @@ onMounted(load)
             </el-table-column>
           </el-table>
         </div>
+        <div v-if="data.upcoming.length" class="table-scroll-hint">左右滑动查看全部列</div>
       </el-card>
       <el-card class="section-card">
-        <template #header><strong>最近动态</strong></template>
-        <el-empty v-if="data.recent.length === 0" description="暂无最近记录" />
+        <template #header><span class="section-title">最近动态</span></template>
+        <el-empty v-if="data.recent.length === 0" description="暂无最近记录" :image-size="80">
+          <div class="empty-actions">
+            <el-button type="primary" @click="router.push('/purchases')">记录第一笔购买</el-button>
+            <el-button @click="router.push('/vault')">打开保险库</el-button>
+          </div>
+        </el-empty>
         <el-list v-else>
           <div v-for="item in data.recent" :key="item.type + item.id" class="recent-item" @click="router.push(item.link)">
             <span>{{ item.type === 'purchase' ? '购买' : '通知' }} · {{ item.title }}</span>
@@ -99,35 +107,58 @@ onMounted(load)
 <style scoped>
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
 }
+
 .count-card {
-  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 20px;
+  background: var(--pms-surface);
+  border: 1px solid var(--pms-border);
+  border-radius: var(--pms-radius-card);
+  box-shadow: var(--pms-shadow-sm);
+  color: var(--pms-text);
+  text-decoration: none;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
 }
+
+.count-card:hover {
+  border-color: var(--pms-primary);
+  box-shadow: var(--pms-shadow-md);
+  color: var(--pms-text);
+  text-decoration: none;
+}
+
 .count-value {
-  font-size: 26px;
+  font-size: 28px;
+  line-height: 1.2;
   font-weight: 600;
-  color: #409eff;
+  color: var(--pms-primary);
+  font-variant-numeric: tabular-nums;
 }
+
 .count-label {
-  color: #606266;
-  margin-top: 4px;
+  color: var(--pms-text-secondary);
 }
+
 .section-card {
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
+
 .recent-item {
   display: flex;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 0;
-  border-bottom: 1px solid #f0f2f5;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--pms-border);
   cursor: pointer;
   flex-wrap: wrap;
 }
-.mb {
-  margin-bottom: 12px;
+
+.recent-item:hover {
+  color: var(--pms-primary);
 }
 </style>

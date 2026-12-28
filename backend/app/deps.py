@@ -16,7 +16,6 @@ from .security.tokens import token_hmac
 
 SESSION_COOKIE = "pms_session"
 CSRF_COOKIE = "pms_csrf"
-MFA_COOKIE = "pms_mfa"
 
 
 def utcnow() -> datetime:

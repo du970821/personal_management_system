@@ -3,16 +3,19 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { createPinia, setActivePinia } from 'pinia'
 
-const routerMock = vi.hoisted(() => ({
+const routerState = vi.hoisted(() => ({
+  route: { query: {} as Record<string, string> },
   push: vi.fn(),
   replace: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
-  useRouter: () => routerMock,
+  useRoute: () => routerState.route,
+  useRouter: () => ({ push: routerState.push, replace: routerState.replace }),
 }))
 
 import RegisterView from '@/views/RegisterView.vue'
+import { useAuthStore } from '@/stores/auth'
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -47,12 +50,24 @@ async function fillForm(
   await findInput(wrapper, 'register-confirm').setValue(confirm)
 }
 
+const session = {
+  user: {
+    id: 'u1',
+    email: 'new@example.invalid',
+    timezone: 'Asia/Shanghai',
+    created_at: '2026-12-27T00:00:00Z',
+  },
+  csrf_token: 'csrf-token',
+  session: { expires_at: '2026-12-27T12:00:00Z', idle_expires_in_seconds: 7200, step_up_until: null },
+}
+
 describe('RegisterView', () => {
   const strong = 'Strong-Password-123'
 
   beforeEach(() => {
-    routerMock.push.mockReset()
-    routerMock.replace.mockReset()
+    routerState.route.query = {}
+    routerState.push.mockReset()
+    routerState.replace.mockReset()
     localStorage.clear()
     sessionStorage.clear()
   })
@@ -91,23 +106,10 @@ describe('RegisterView', () => {
     wrapper.unmount()
   })
 
-  it('registers successfully and returns to login with prefilled email and registered flag', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse(
-        {
-          user: {
-            id: 'u1',
-            email: 'new@example.invalid',
-            timezone: 'Asia/Shanghai',
-            totp_enabled: false,
-            created_at: '2026-12-27T00:00:00Z',
-          },
-        },
-        201,
-      ),
-    )
+  it('registers directly into a session and routes into the app', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(session, 201))
     vi.stubGlobal('fetch', fetchMock)
-    const { wrapper } = mountRegister()
+    const { wrapper, pinia } = mountRegister()
     await fillForm(wrapper, ' New@Example.Invalid ', strong)
     await wrapper.find('[data-testid="register-submit"]').trigger('click')
     await flushPromises()
@@ -119,19 +121,33 @@ describe('RegisterView', () => {
       email: 'new@example.invalid',
       password: strong,
     })
-    expect(routerMock.push).toHaveBeenCalledWith({
-      path: '/login',
-      query: { email: 'new@example.invalid', registered: '1' },
-    })
+    expect(routerState.replace).toHaveBeenCalledWith('/')
+    expect(routerState.push).not.toHaveBeenCalled()
+    const auth = useAuthStore(pinia)
+    expect(auth.user?.email).toBe('new@example.invalid')
+    expect(auth.csrfToken).toBe('csrf-token')
     expect(localStorage.length).toBe(0)
     expect(sessionStorage.length).toBe(0)
     expect(JSON.stringify(localStorage)).not.toContain(strong)
     expect(JSON.stringify(sessionStorage)).not.toContain(strong)
     expect(wrapper.html()).not.toContain(strong)
+    expect(wrapper.text()).not.toMatch(/totp|动态码|验证器/i)
     wrapper.unmount()
   })
 
-  it('shows a clear error on duplicate email 409', async () => {
+  it('supports a safe next path after registration', async () => {
+    routerState.route.query = { next: '/vault' }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(session, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    const { wrapper } = mountRegister()
+    await fillForm(wrapper, 'new@example.invalid', strong)
+    await wrapper.find('[data-testid="register-submit"]').trigger('click')
+    await flushPromises()
+    expect(routerState.replace).toHaveBeenCalledWith('/vault')
+    wrapper.unmount()
+  })
+
+  it('shows a clear error on duplicate email 409 and preserves the email input', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse(
         {
@@ -153,7 +169,9 @@ describe('RegisterView', () => {
     const error = wrapper.find('[data-testid="register-error"]')
     expect(error.exists()).toBe(true)
     expect(error.text()).toContain('该邮箱已注册')
-    expect(routerMock.push).not.toHaveBeenCalled()
+    expect(routerState.push).not.toHaveBeenCalled()
+    expect(routerState.replace).not.toHaveBeenCalled()
+    expect((findInput(wrapper, 'register-email').element as HTMLInputElement).value).toBe('dup@example.invalid')
     wrapper.unmount()
   })
 
@@ -207,7 +225,7 @@ describe('RegisterView', () => {
   it('navigates back to login', async () => {
     const { wrapper } = mountRegister()
     await wrapper.find('[data-testid="register-login-link"]').trigger('click')
-    expect(routerMock.push).toHaveBeenCalledWith('/login')
+    expect(routerState.push).toHaveBeenCalledWith('/login')
     wrapper.unmount()
   })
 })

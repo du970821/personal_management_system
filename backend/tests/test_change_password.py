@@ -1,9 +1,6 @@
 from __future__ import annotations
 
-import time
-
-import pyotp
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from .conftest import DEFAULT_USER_PASSWORD, TEST_EMAIL, TEST_PASSWORD, new_client, register_user
 
@@ -23,7 +20,8 @@ def test_change_password_success_revokes_other_sessions(client):
 
     a = register_user(client.app, "cp-a@example.invalid", DEFAULT_USER_PASSWORD)
     b, r = _login(client, "cp-a@example.invalid", DEFAULT_USER_PASSWORD)
-    assert r.status_code == 200 and r.json()["mfa_required"] is False
+    assert r.status_code == 200
+    assert "mfa_required" not in r.json()
     assert b.get("/api/v1/auth/me").status_code == 200
 
     r = a.post("/api/v1/auth/step-up", json={"password": DEFAULT_USER_PASSWORD})
@@ -50,7 +48,7 @@ def test_change_password_success_revokes_other_sessions(client):
     assert old_login.json()["error"]["code"] == "INVALID_CREDENTIALS"
     new_client_login, new_login = _login(client, "cp-a@example.invalid", NEW_PASSWORD)
     assert new_login.status_code == 200
-    assert new_login.json()["mfa_required"] is False
+    assert "mfa_required" not in new_login.json()
     assert new_client_login.get("/api/v1/auth/me").status_code == 200
 
     with get_session_factory()() as db:
@@ -212,7 +210,6 @@ def test_change_password_failure_rate_limit(client):
     assert r.json()["error"]["code"] == "RATE_LIMITED"
     assert int(r.headers["Retry-After"]) > 0
 
-    # Current session remains valid and password was not changed.
     assert a.get("/api/v1/auth/me").status_code == 200
     _, login = _login(client, "cp-limit@example.invalid", DEFAULT_USER_PASSWORD)
     assert login.status_code == 200
@@ -227,7 +224,7 @@ def test_change_password_failure_rate_limit(client):
         assert len(failed) == 5
 
 
-def test_admin_change_password_preserves_totp(client, authed):
+def test_admin_change_password_direct_new_login_without_mfa(client, authed):
     admin = authed
     csrf = admin.headers["X-CSRF-Token"]
     r = admin.post(
@@ -237,48 +234,30 @@ def test_admin_change_password_preserves_totp(client, authed):
     assert r.status_code == 200, r.text
     assert r.json() == {"changed": True, "revoked_other_sessions": 0}
     assert admin.get("/api/v1/auth/me").status_code == 200
-    assert admin.get("/api/v1/auth/me").json()["user"]["totp_enabled"] is True
+    assert "totp_enabled" not in admin.get("/api/v1/auth/me").json()["user"]
     assert admin.headers["X-CSRF-Token"] == csrf
 
     _, old_login = _login(client, TEST_EMAIL, TEST_PASSWORD)
     assert old_login.status_code == 401
 
     other, login = _login(client, TEST_EMAIL, ADMIN_NEW_PASSWORD)
-    assert login.status_code == 200
+    assert login.status_code == 200, login.text
     data = login.json()
-    assert data["mfa_required"] is True
-    assert "pms_session" not in " ".join(login.headers.get_list("set-cookie"))
-    code = pyotp.TOTP(client.test_secret).at(time.time() + 30)
-    r = other.post("/api/v1/auth/totp/verify", json={"code": code})
-    assert r.status_code == 200, r.text
-    assert r.json()["user"]["totp_enabled"] is True
-    assert r.json()["user"]["email"] == TEST_EMAIL
+    assert "mfa_required" not in data
+    other.headers.update({"X-CSRF-Token": data["csrf_token"]})
+    assert other.get("/api/v1/auth/me").json()["user"]["email"] == TEST_EMAIL
 
-    # Admin step-up still requires the TOTP code with the new password.
+    # Admin step-up after password change only needs the current password.
     r = admin.post("/api/v1/auth/step-up", json={"password": ADMIN_NEW_PASSWORD})
-    assert r.status_code == 401
-    assert r.json()["error"]["code"] == "STEP_UP_FAILED"
-
-
-def test_change_password_invalidates_pending_mfa_challenges(client, authed):
-    admin = authed
-    challenger = new_client(client.app)
-    r = challenger.post(
-        "/api/v1/auth/login", json={"email": TEST_EMAIL, "password": TEST_PASSWORD}
-    )
-    assert r.status_code == 200
-    assert r.json()["mfa_required"] is True
-    assert "pms_mfa=" in " ".join(r.headers.get_list("set-cookie"))
-
-    r = admin.post(
-        "/api/v1/auth/change-password",
-        json={"current_password": TEST_PASSWORD, "new_password": ADMIN_NEW_PASSWORD},
-    )
     assert r.status_code == 200, r.text
 
-    r = challenger.post("/api/v1/auth/totp/verify", json={"code": "000000"})
-    assert r.status_code == 401
-    assert r.json()["error"]["code"] == "MFA_CHALLENGE_INVALID"
 
-    _, login = _login(client, TEST_EMAIL, TEST_PASSWORD)
-    assert login.status_code == 401
+def test_mfa_challenge_and_totp_flow_absent_from_database(client):
+    from sqlalchemy import inspect
+
+    from app.db import get_engine
+
+    inspector = inspect(get_engine())
+    assert "mfa_challenges" not in inspector.get_table_names()
+    user_columns = {c["name"] for c in inspector.get_columns("users")}
+    assert not {c for c in user_columns if c.startswith("totp_")}

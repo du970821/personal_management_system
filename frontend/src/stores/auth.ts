@@ -3,8 +3,6 @@ import { api, setCsrfToken } from '@/api/http'
 import type {
   AuthSession,
   ChangePasswordResponse,
-  LoginResponse,
-  RegisterResponse,
   StepUpResponse,
   UserPublic,
 } from '@/api/types'
@@ -49,14 +47,14 @@ export const useAuthStore = defineStore('auth', {
         this.initializing = false
       }
     },
-    async login(email: string, password: string): Promise<LoginResponse> {
-      return api<LoginResponse>('/auth/login', {
+    async login(email: string, password: string): Promise<AuthSession> {
+      return api<AuthSession>('/auth/login', {
         method: 'POST',
         body: { email, password },
       })
     },
-    async register(email: string, password: string): Promise<RegisterResponse> {
-      return api<RegisterResponse>('/auth/register', {
+    async register(email: string, password: string): Promise<AuthSession> {
+      return api<AuthSession>('/auth/register', {
         method: 'POST',
         body: { email, password },
       })
@@ -67,20 +65,10 @@ export const useAuthStore = defineStore('auth', {
         body: { current_password: currentPassword, new_password: newPassword },
       })
     },
-    async verifyTotp(code: string) {
-      const session = await api<AuthSession>('/auth/totp/verify', {
-        method: 'POST',
-        body: { code },
-      })
-      this.applySession(session)
-      return session
-    },
-    async stepUp(password: string, code?: string): Promise<StepUpResponse> {
-      const body: { password: string; code?: string } = { password }
-      if (code) body.code = code
+    async stepUp(password: string): Promise<StepUpResponse> {
       const result = await api<StepUpResponse>('/auth/step-up', {
         method: 'POST',
-        body,
+        body: { password },
       })
       if (this.session) this.session.step_up_until = result.step_up_until
       return result

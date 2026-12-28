@@ -31,6 +31,7 @@ async function toggle() {
     :loading="loading"
     :title="props.favorite ? '取消收藏' : '收藏'"
     :aria-label="props.favorite ? '取消收藏' : '收藏'"
+    :aria-pressed="props.favorite"
     @click.stop="toggle"
   >
     {{ props.favorite ? '★' : '☆' }}

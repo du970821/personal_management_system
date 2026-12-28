@@ -84,7 +84,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
       return (await res.text()) as unknown as T
     }
     const error = await parseError(res)
-    if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/totp/verify')) {
+    if (res.status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/register')) {
       unauthorizedHandler?.()
     }
     if (error.code === 'STEP_UP_REQUIRED' && !attemptedStepUp && stepUpHandler) {

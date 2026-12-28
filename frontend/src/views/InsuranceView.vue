@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
+import PageError from '@/components/PageError.vue'
+import { useIsMobile } from '@/composables/useIsMobile'
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, errorMessage, queryString } from '@/api/http'
@@ -6,6 +9,8 @@ import type { InsurancePolicy, PageResult, Tag } from '@/api/types'
 import FavoriteButton from '@/components/FavoriteButton.vue'
 import TagAssignDialog from '@/components/TagAssignDialog.vue'
 import { formatMoney, parseRemindDays } from '@/utils/format'
+
+const { isMobile } = useIsMobile()
 
 const items = ref<InsurancePolicy[]>([])
 const total = ref(0)
@@ -140,10 +145,9 @@ onMounted(async () => {
 
 <template>
   <div class="page">
-    <div class="page-header">
-      <h2>保险</h2>
-      <el-button type="primary" @click="openCreate">新增保险</el-button>
-    </div>
+    <PageHeader title="保险" description="记录保单、保费与到期信息">
+  <el-button type="primary" @click="openCreate">新增保险</el-button>
+    </PageHeader>
     <p class="hint">不保存保单号和扫描件；保单号等敏感信息请使用密钥保险库。</p>
     <div class="toolbar">
       <el-input v-model="query.q" placeholder="搜索名称/机构/备注" clearable @keyup.enter="load" />
@@ -153,26 +157,28 @@ onMounted(async () => {
       <el-checkbox v-model="query.favorite">仅收藏</el-checkbox>
       <el-button @click="page = 1; load()">查询</el-button>
     </div>
-    <el-alert v-if="error" type="error" :title="error" show-icon class="mb">
-      <template #default><el-button size="small" @click="load">重试</el-button></template>
-    </el-alert>
+    <PageError :message="error" @retry="load" />
     <el-card>
-      <el-table v-loading="loading" :data="items" stripe>
-        <el-table-column prop="name" label="名称" min-width="150" />
-        <el-table-column prop="insurer" label="保险机构" width="140" />
-        <el-table-column prop="coverage_type" label="险种" width="110" />
-        <el-table-column prop="expires_on" label="到期日" width="120" />
-        <el-table-column label="保费" width="120"><template #default="{ row }">{{ formatMoney(row.premium, row.currency) }}</template></el-table-column>
-        <el-table-column prop="location" label="存放位置" width="110" />
-        <el-table-column label="操作" width="240" fixed="right">
-          <template #default="{ row }">
-            <FavoriteButton entity-type="insurance" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
-            <el-button size="small" @click="openEdit(row)">编辑</el-button>
-            <el-button size="small" @click="openTag(row)">标签</el-button>
-            <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
+      <div class="table-wrap">
+        <el-table v-loading="loading" :data="items" stripe>
+          <el-table-column prop="name" label="名称" min-width="150" />
+          <el-table-column prop="insurer" label="保险机构" width="140" />
+          <el-table-column prop="coverage_type" label="险种" width="110" />
+          <el-table-column prop="expires_on" label="到期日" width="120" />
+          <el-table-column label="保费" class-name="numeric-cell" width="120"><template #default="{ row }">{{ formatMoney(row.premium, row.currency) }}</template></el-table-column>
+          <el-table-column prop="location" label="存放位置" width="110" />
+          <el-table-column label="操作" width="240" :fixed="isMobile ? false : 'right'">
+            <template #default="{ row }">
+              <FavoriteButton entity-type="insurance" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
+              <el-button size="small" @click="openEdit(row)">编辑</el-button>
+              <el-button size="small" @click="openTag(row)">标签</el-button>
+              <el-button size="small" type="danger" @click="remove(row)">删除</el-button>
+            </template>
+          </el-table-column>
+                  <template #empty><el-empty description="暂无保险" :image-size="72" /></template>
+        </el-table>
+      </div>
+      <div class="table-scroll-hint">左右滑动查看全部列</div>
       <div class="pagination-row">
         <el-pagination layout="prev, pager, next" :total="total" :page-size="pageSize" :current-page="page" @current-change="(p:number) => { page = p; load() }" />
       </div>
@@ -180,18 +186,18 @@ onMounted(async () => {
 
     <el-dialog v-model="dialogVisible" :title="editingId ? '编辑保险' : '新增保险'" width="560px">
       <el-form label-position="top">
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="名称"><el-input v-model="form.name" maxlength="120" /></el-form-item>
           <el-form-item label="保险机构"><el-input v-model="form.insurer" maxlength="120" /></el-form-item>
           <el-form-item label="险种"><el-input v-model="form.coverage_type" maxlength="120" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="到期日"><el-date-picker v-model="form.expires_on" type="date" value-format="YYYY-MM-DD" style="width: 100%" /></el-form-item>
           <el-form-item label="保费"><el-input v-model="form.premium" /></el-form-item>
           <el-form-item label="币种"><el-input v-model="form.currency" maxlength="3" /></el-form-item>
           <el-form-item label="存放位置"><el-input v-model="form.location" maxlength="200" /></el-form-item>
         </div>
-        <div class="grid-row">
+        <div class="form-grid">
           <el-form-item label="启用到期提醒"><el-switch v-model="form.reminders_enabled" /></el-form-item>
           <el-form-item label="提前天数"><el-input v-model="form.remind_days" placeholder="7,1,0" /></el-form-item>
         </div>
@@ -207,7 +213,3 @@ onMounted(async () => {
   </div>
 </template>
 
-<style scoped>
-.mb { margin-bottom: 12px; }
-.grid-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
-</style>

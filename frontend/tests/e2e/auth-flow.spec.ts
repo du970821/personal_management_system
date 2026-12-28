@@ -1,12 +1,9 @@
 import { expect, test } from '@playwright/test'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import { URLSearchParams } from 'node:url'
 
 const BASE_URL = (process.env.E2E_BASE_URL || 'https://127.0.0.1:18080').replace(/\/$/, '')
 const adminEmail = process.env.E2E_EMAIL || ''
 const adminPassword = process.env.E2E_PASSWORD || ''
-const secretFile = process.env.E2E_TOTP_SECRET_FILE || ''
 
 function uniqueEmail(prefix: string): string {
   return `e2e-${prefix}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}@example.invalid`
@@ -14,33 +11,6 @@ function uniqueEmail(prefix: string): string {
 
 function strongPassword(suffix = ''): string {
   return `E2E-Strong-Pass-2026!${suffix}`
-}
-
-function readSecret(): string {
-  const uri = fs.readFileSync(secretFile, 'utf-8').trim()
-  const query = new URLSearchParams(uri.split('?')[1] || '')
-  const secret = query.get('secret')
-  if (!secret) throw new Error('E2E_TOTP_SECRET_FILE does not contain a secret')
-  return secret
-}
-
-function totp(secret: string, offset = 0): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
-  let bits = ''
-  for (const ch of secret.replace(/=+$/, '').toUpperCase()) {
-    const idx = alphabet.indexOf(ch)
-    if (idx < 0) throw new Error('invalid base32 secret')
-    bits += idx.toString(2).padStart(5, '0')
-  }
-  const bytes: number[] = []
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2))
-  const counter = Math.floor(Date.now() / 1000 / 30) + offset
-  const msg = Buffer.alloc(8)
-  msg.writeBigUInt64BE(BigInt(counter))
-  const digest = crypto.createHmac('sha1', Buffer.from(bytes)).update(msg).digest()
-  const off = digest[digest.length - 1] & 0x0f
-  const value = (digest.readUInt32BE(off) & 0x7fffffff) % 1000000
-  return value.toString().padStart(6, '0')
 }
 
 async function loginPasswordOnly(page: import('@playwright/test').Page, email: string, password: string) {
@@ -78,12 +48,7 @@ test('register, password-only login, empty space, create a record, and logout', 
   await page.getByTestId('register-confirm').fill(password)
   await page.getByTestId('register-submit').click()
 
-  await expect(page).toHaveURL(/\/login\?.*registered=1/)
-  await expect(page.getByTestId('login-email')).toHaveValue(email)
-  await expect(page.getByTestId('login-success')).toBeVisible()
-
-  await page.getByTestId('login-password').fill(password)
-  await page.getByTestId('login-submit').click()
+  // Registration directly establishes a session and enters the app.
   await expect(page).not.toHaveURL(/\/login/)
   await expect(page).toHaveURL(/\/$/)
   await expect(page.getByTestId('login-code')).toHaveCount(0)
@@ -114,6 +79,10 @@ test('register, password-only login, empty space, create a record, and logout', 
   await expect(page).toHaveURL(/\/login/)
   await page.goto('/')
   await expect(page).toHaveURL(/\/login/)
+
+  await loginPasswordOnly(page, email, password)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByTestId('login-code')).toHaveCount(0)
 })
 
 test('shows clear errors for duplicate email, weak password, and wrong current password', async ({
@@ -205,11 +174,11 @@ test('changing password revokes the other session and rotates the login password
   }
 })
 
-test('admin TOTP login still works and does not see the new account data', async ({
+test('admin password login works and does not see the new account data', async ({
   page,
   request,
 }) => {
-  test.skip(!adminEmail || !adminPassword || !secretFile, 'Set E2E admin credentials to run this E2E')
+  test.skip(!adminEmail || !adminPassword, 'Set E2E_EMAIL and E2E_PASSWORD to run this E2E')
   const otherEmail = uniqueEmail('other')
   const otherPassword = strongPassword()
   const otherBrand = `E2E Other Brand ${Date.now()}`
@@ -225,24 +194,9 @@ test('admin TOTP login still works and does not see the new account data', async
   })
   expect(brandRes.status()).toBe(201)
 
-  await page.goto('/login')
-  await page.getByTestId('login-email').fill(adminEmail)
-  await page.getByTestId('login-password').fill(adminPassword)
-  await page.getByTestId('login-submit').click()
-  const secret = readSecret()
-  let loggedIn = false
-  for (const off of [0, 1, -1]) {
-    await page.getByTestId('login-code').fill(totp(secret, off))
-    await page.getByTestId('login-verify').click()
-    try {
-      await page.waitForURL((url) => !url.pathname.startsWith('/login'), { timeout: 4000 })
-      loggedIn = true
-      break
-    } catch {
-      // try next time step
-    }
-  }
-  expect(loggedIn).toBe(true)
+  await loginPasswordOnly(page, adminEmail, adminPassword)
+  await expect(page).toHaveURL(/\/$/)
+  await expect(page.getByTestId('login-code')).toHaveCount(0)
   await page.goto('/wardrobe')
   await expect(page.getByText(otherBrand)).toHaveCount(0)
   const search = await page.evaluate(async (q) => {
@@ -252,5 +206,5 @@ test('admin TOTP login still works and does not see the new account data', async
   expect(search.total).toBe(0)
   const me = await page.evaluate(async () => (await fetch('/api/v1/auth/me')).json())
   expect(me.user.email).toBe(adminEmail)
-  expect(me.user.totp_enabled).toBe(true)
+  expect('totp_enabled' in me.user).toBe(false)
 })

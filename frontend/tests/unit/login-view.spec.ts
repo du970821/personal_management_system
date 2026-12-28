@@ -45,7 +45,6 @@ const session = {
     id: 'u1',
     email: 'user@example.invalid',
     timezone: 'Asia/Shanghai',
-    totp_enabled: false,
     created_at: '2026-12-27T00:00:00Z',
   },
   csrf_token: 'csrf-token',
@@ -73,20 +72,22 @@ describe('LoginView', () => {
     wrapper.unmount()
   })
 
-  it('prefills email and shows the registered success notice from query params', async () => {
+  it('prefills email and never renders a registered success banner or TOTP copy', async () => {
     routerState.route.query = { email: 'prefill@example.invalid', registered: '1' }
     const { wrapper } = mountLogin()
     await nextTick()
     expect((findInput(wrapper, 'login-email').element as HTMLInputElement).value).toBe(
       'prefill@example.invalid',
     )
-    expect(wrapper.find('[data-testid="login-success"]').text()).toContain('注册成功')
+    expect(wrapper.find('[data-testid="login-success"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('注册成功，请使用新账号登录')
+    expect(wrapper.text()).not.toMatch(/totp|动态码|验证器/i)
     wrapper.unmount()
   })
 
-  it('logs a password-only user directly into the app without a TOTP step', async () => {
+  it('logs in directly with email and password and uses a safe next path', async () => {
     routerState.route.query = { next: '/settings' }
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ mfa_required: false, ...session }))
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(session))
     vi.stubGlobal('fetch', fetchMock)
     const { wrapper, pinia } = mountLogin()
     await findInput(wrapper, 'login-email').setValue('user@example.invalid')
@@ -107,20 +108,36 @@ describe('LoginView', () => {
     wrapper.unmount()
   })
 
-  it('keeps the administrator on the TOTP step', async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(jsonResponse({ mfa_required: true, expires_in: 300 }))
+  it('uses the same password-only path for administrator accounts', async () => {
+    const adminSession = {
+      ...session,
+      user: { ...session.user, email: 'admin@pms.local' },
+    }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(adminSession))
     vi.stubGlobal('fetch', fetchMock)
     const { wrapper, pinia } = mountLogin()
     await findInput(wrapper, 'login-email').setValue('admin@pms.local')
     await findInput(wrapper, 'login-password').setValue('Strong-Password-123')
     await wrapper.find('[data-testid="login-submit"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[data-testid="login-code"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="login-verify"]').exists()).toBe(true)
-    expect(routerState.replace).not.toHaveBeenCalled()
-    expect(useAuthStore(pinia).user).toBeNull()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-testid="login-code"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="login-verify"]').exists()).toBe(false)
+    expect(routerState.replace).toHaveBeenCalledWith('/')
+    expect(useAuthStore(pinia).user?.email).toBe('admin@pms.local')
+    wrapper.unmount()
+  })
+
+  it('falls back to / for an unsafe next path', async () => {
+    routerState.route.query = { next: 'https://evil.example/' }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(session))
+    vi.stubGlobal('fetch', fetchMock)
+    const { wrapper } = mountLogin()
+    await findInput(wrapper, 'login-email').setValue('user@example.invalid')
+    await findInput(wrapper, 'login-password').setValue('Strong-Password-123')
+    await wrapper.find('[data-testid="login-submit"]').trigger('click')
+    await flushPromises()
+    expect(routerState.replace).toHaveBeenCalledWith('/')
     wrapper.unmount()
   })
 

@@ -12,24 +12,35 @@ from .conftest import TEST_EMAIL, new_client
 STRONG_PASSWORD = "Register-Pass-2026!"
 
 
-def test_register_success_creates_user_settings_and_audit(client):
+def test_register_success_creates_session_user_settings_and_audit(client):
     from app.db import get_session_factory
     from app.models import AuditEvent, RegistrationAttempt, User, UserSettings
 
     email = "New.User@Example.COM "
-    r = client.post(
+    anon = new_client(client.app)
+    r = anon.post(
         "/api/v1/auth/register",
         json={"email": email, "password": STRONG_PASSWORD},
     )
     assert r.status_code == 201, r.text
-    assert r.headers.get_list("set-cookie") == []
     assert r.headers.get("Cache-Control") == "no-store"
     body = r.json()
     assert body["user"]["email"] == "new.user@example.com"
-    assert body["user"]["totp_enabled"] is False
+    assert "totp_enabled" not in body["user"]
+    assert "mfa_required" not in body
     assert body["user"]["timezone"] == "Asia/Shanghai"
     assert body["user"]["id"]
+    assert body["csrf_token"]
+    assert body["session"]["step_up_until"] is None
     assert STRONG_PASSWORD not in r.text
+    cookies = " ".join(r.headers.get_list("set-cookie"))
+    assert "pms_session=" in cookies and "pms_csrf=" in cookies
+    assert "pms_mfa" not in cookies
+    assert "totp" not in r.text.lower()
+
+    # Registration directly establishes a usable session.
+    assert anon.get("/api/v1/auth/me").status_code == 200
+    assert anon.get("/api/v1/auth/me").json()["user"]["email"] == "new.user@example.com"
 
     with get_session_factory()() as db:
         user = db.scalars(select(User).where(User.email == "new.user@example.com")).first()
@@ -37,7 +48,6 @@ def test_register_success_creates_user_settings_and_audit(client):
         assert str(user.id) == body["user"]["id"]
         assert user.password_hash != STRONG_PASSWORD
         assert user.password_hash.startswith("$argon2id$")
-        assert user.totp_enabled is False
         settings = db.get(UserSettings, user.id)
         assert settings is not None
         assert settings.notification_email == "new.user@example.com"
@@ -56,23 +66,24 @@ def test_register_success_creates_user_settings_and_audit(client):
             )
         ).all()
         assert len(audits) == 1
+        # Registration does not forge an extra login_success audit.
+        logins = db.scalars(
+            select(AuditEvent).where(
+                AuditEvent.action == "login_success", AuditEvent.user_id == user.id
+            )
+        ).all()
+        assert logins == []
         assert STRONG_PASSWORD not in str(audits[0].extra_metadata)
         assert user.password_hash not in str(audits[0].extra_metadata)
 
-    # Registration does not create a session; the new user can immediately log in by password only.
+    # A fresh client can also log in immediately with the password.
     fresh = new_client(client.app)
     r = fresh.post("/api/v1/auth/login", json={"email": "new.user@example.com", "password": STRONG_PASSWORD})
     assert r.status_code == 200, r.text
     data = r.json()
-    assert data["mfa_required"] is False
+    assert "mfa_required" not in data and "totp_enabled" not in data["user"]
     assert data["user"]["email"] == "new.user@example.com"
-    assert data["user"]["totp_enabled"] is False
-    assert data["csrf_token"]
-    cookies = " ".join(r.headers.get_list("set-cookie"))
-    assert "pms_session=" in cookies and "pms_csrf=" in cookies
-    r = fresh.get("/api/v1/auth/me")
-    assert r.status_code == 200
-    assert r.json()["user"]["email"] == "new.user@example.com"
+    assert fresh.get("/api/v1/auth/me").status_code == 200
 
 
 def test_register_duplicate_email_case_and_whitespace(client):
@@ -85,7 +96,8 @@ def test_register_duplicate_email_case_and_whitespace(client):
     )
     assert r.status_code == 201
     for variant in ("dup@example.invalid", " DUP@EXAMPLE.INVALID ", "Dup@Example.Invalid"):
-        r = client.post(
+        anon = new_client(client.app)
+        r = anon.post(
             "/api/v1/auth/register",
             json={"email": variant, "password": STRONG_PASSWORD},
         )
@@ -93,6 +105,9 @@ def test_register_duplicate_email_case_and_whitespace(client):
         err = r.json()["error"]
         assert err["code"] == "EMAIL_ALREADY_REGISTERED"
         assert err["message"] == "该邮箱已注册"
+        assert anon.cookies.get("pms_session") is None
+        assert "pms_session=" not in " ".join(r.headers.get_list("set-cookie"))
+        assert anon.get("/api/v1/auth/me").status_code == 401
 
     r = client.post(
         "/api/v1/auth/register",
@@ -135,6 +150,7 @@ def test_register_validation_errors(client, payload, submitted_password):
     assert all("field" in d and "message" in d for d in err["details"])
     if submitted_password and len(submitted_password) >= 4:
         assert submitted_password not in r.text
+    assert "pms_session=" not in " ".join(r.headers.get_list("set-cookie"))
     email = payload.get("email")
     if email:
         with get_session_factory()() as db:
@@ -177,7 +193,6 @@ def test_register_rate_limit_counts_new_and_duplicate_attempts_and_persists(clie
         assert len(rows) == 5
         assert db.scalar(select(func.count(User.id)).where(func.lower(User.email) == email)) == 1
 
-    # A brand new app instance (simulating restart) still sees the persisted rate limit.
     monkeypatch.setenv("REGISTER_WINDOW_MINUTES", "15")
     clear_settings_cache()
     restarted_app = create_app(start_scheduler=False)
@@ -186,7 +201,6 @@ def test_register_rate_limit_counts_new_and_duplicate_attempts_and_persists(clie
     assert r.status_code == 429
     assert r.json()["error"]["code"] == "RATE_LIMITED"
 
-    # After the window has elapsed, attempts are allowed again (and still 409 for duplicate email).
     with get_session_factory()() as db:
         db.execute(
             update(RegistrationAttempt)

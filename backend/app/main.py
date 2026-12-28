@@ -28,7 +28,6 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PUBLIC_PATHS = {
     "/api/v1/health",
     "/api/v1/auth/login",
-    "/api/v1/auth/totp/verify",
 }
 PUBLIC_PREFIXES = ("/api/v1/auth/register",)
 NO_STORE_PREFIXES = ("/api/v1/auth", "/api/v1/vault", "/api/v1/export", "/api/v1/settings")
@@ -88,14 +87,13 @@ async def access_middleware(request: Request, call_next):
     method = request.method
     is_api = path.startswith("/api/v1/")
     is_public = path in PUBLIC_PATHS or any(path.startswith(p) for p in PUBLIC_PREFIXES)
-    is_login_or_totp = path in {"/api/v1/auth/login", "/api/v1/auth/totp/verify"}
     protected = is_api and not is_public
 
     response = None
     shared_db = None
     try:
         if protected:
-            if method not in SAFE_METHODS and not is_login_or_totp:
+            if method not in SAFE_METHODS:
                 if not origin_allowed(request):
                     raise APIError(403, "CSRF_INVALID", "请求来源校验失败")
             if method not in SAFE_METHODS:

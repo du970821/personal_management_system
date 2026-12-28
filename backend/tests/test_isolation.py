@@ -251,7 +251,7 @@ def test_isolated_lists_search_dashboard_and_export(client):
         assert body["data"]["settings"]["notification_email"] == f"{label}@example.invalid"
         assert len(body["vault"]["metadata"]) == 1
         assert other["label"] not in raw
-        for forbidden in ("password_hash", "totp_ciphertext", "totp_nonce", "csrf_hash", "audit", "registration_attempts"):
+        for forbidden in ("password_hash", "totp", "mfa", "csrf_hash", "audit", "registration_attempts"):
             assert forbidden not in raw
 
 
@@ -465,7 +465,7 @@ def test_audit_records_are_attributed_and_not_exposed(client):
     with get_session_factory()() as db:
         a_uid = uuid.UUID(a["user_id"])
         b_uid = uuid.UUID(b["user_id"])
-        for action in ("register", "login_success", "vault_create", "export"):
+        for action in ("register", "vault_create", "export"):
             assert db.scalar(
                 select(func.count(AuditEvent.id)).where(
                     AuditEvent.action == action, AuditEvent.user_id == a_uid

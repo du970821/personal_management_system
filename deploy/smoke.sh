@@ -31,14 +31,15 @@ URLS="${SMOKE_URLS:-$SCHEME://127.0.0.1:$PORT/ $SCHEME://127.0.0.1:$PORT/api/v1/
 INSECURE="${SMOKE_INSECURE:-1}"
 
 body_file="$(mktemp /tmp/pms-smoke-body.XXXXXX)"
-trap 'rm -f "$body_file"' EXIT
+header_file="$(mktemp /tmp/pms-smoke-headers.XXXXXX)"
+trap 'rm -f "$body_file" "$header_file"' EXIT
 
 fail=0
 
 curl_args() {
   local url="$1"
   local -n _args="$2"
-  _args=(-sS --max-time 15 -o "$body_file" -w '%{http_code}')
+  _args=(-sS --max-time 15 -o "$body_file" -D "$header_file" -w '%{http_code}')
   case "$url" in
     https://*)
       if [ "$INSECURE" != "0" ]; then _args+=(-k); fi
@@ -105,6 +106,24 @@ else
   printf 'POST %-51s -> %s (expect 422)\n' "$base_url/api/v1/auth/register" "$code"
   if [ "$code" != "422" ] || ! grep -q 'VALIDATION_ERROR' "$body_file" 2>/dev/null; then
     echo "register validation check failed"
+    fail=1
+  fi
+
+  # Retired TOTP verification endpoint must be gone: unauthenticated -> 401 UNAUTHENTICATED,
+  # never an MFA cookie or a TOTP-specific error code.
+  args=()
+  curl_args "$base_url/api/v1/auth/totp/verify" args
+  code=$(curl "${args[@]}" -X POST \
+    -H 'Content-Type: application/json' \
+    --data '{"code":"000000"}' \
+    "$base_url/api/v1/auth/totp/verify" 2>/dev/null || echo 000)
+  printf 'POST %-51s -> %s (expect 401 UNAUTHENTICATED, no pms_mfa)\n' "$base_url/api/v1/auth/totp/verify" "$code"
+  if [ "$code" != "401" ] || ! grep -q 'UNAUTHENTICATED' "$body_file" 2>/dev/null; then
+    echo "retired TOTP endpoint check failed"
+    fail=1
+  fi
+  if grep -qi '^set-cookie:.*pms_mfa=' "$header_file" 2>/dev/null; then
+    echo "retired TOTP endpoint still sets pms_mfa cookie"
     fail=1
   fi
 fi

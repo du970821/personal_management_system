@@ -251,16 +251,16 @@ onMounted(async () => {
     <el-card>
       <div class="table-wrap">
         <el-table v-loading="loading" :data="items" stripe>
-          <el-table-column label="服务" min-width="150">
+          <el-table-column label="服务" min-width="130">
             <template #default="{ row }"><strong>{{ row.service_name }}</strong><div class="hint">{{ row.plan }} {{ row.account_label }}</div></template>
           </el-table-column>
-          <el-table-column label="金额/周期" class-name="numeric-cell" width="150">
+          <el-table-column label="金额/周期" class-name="numeric-cell" width="130">
             <template #default="{ row }">
               {{ formatMoney(row.amount, row.currency) }} / {{ CYCLE_LABELS[row.billing_cycle] || row.billing_cycle }}
               <span v-if="row.billing_cycle === 'custom'">({{ row.cycle_days }}天)</span>
             </template>
           </el-table-column>
-          <el-table-column label="下次续费" width="190">
+          <el-table-column label="下次续费" width="170">
             <template #default="{ row }">
               {{ row.next_renewal_date }}
               <div>
@@ -268,18 +268,18 @@ onMounted(async () => {
               </div>
             </template>
           </el-table-column>
-          <el-table-column label="自动续费" width="90"><template #default="{ row }">{{ row.auto_renew ? '自动（仅标记）' : '手动' }}</template></el-table-column>
-          <el-table-column label="状态" width="90"><template #default="{ row }">{{ SUBSCRIPTION_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
-          <el-table-column label="取消入口" width="90">
+          <el-table-column label="自动续费" width="80"><template #default="{ row }">{{ row.auto_renew ? '自动（仅标记）' : '手动' }}</template></el-table-column>
+          <el-table-column label="状态" width="80"><template #default="{ row }">{{ SUBSCRIPTION_STATUS_LABELS[row.status] || row.status }}</template></el-table-column>
+          <el-table-column label="取消入口" width="80">
             <template #default="{ row }">
               <a v-if="isHttpUrl(row.cancel_url)" :href="row.cancel_url" target="_blank" rel="noopener noreferrer">打开</a>
               <span v-else>-</span>
             </template>
           </el-table-column>
-          <el-table-column label="标签" min-width="110">
+          <el-table-column label="标签" min-width="100">
             <template #default="{ row }"><el-tag v-for="tag in row.tags" :key="tag.id" size="small" effect="plain">{{ tag.name }}</el-tag></template>
           </el-table-column>
-          <el-table-column label="操作" width="320">
+          <el-table-column label="操作" width="300">
             <template #default="{ row }">
               <FavoriteButton entity-type="subscription" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />
               <el-button size="small" @click="openDetail(row)">详情</el-button>

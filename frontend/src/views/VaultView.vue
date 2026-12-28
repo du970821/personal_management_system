@@ -314,22 +314,22 @@ onBeforeUnmount(() => {
     <el-card>
       <div class="table-wrap">
         <el-table v-loading="loading" :data="items" stripe>
-          <el-table-column prop="name" label="名称" min-width="150" />
-          <el-table-column label="类型" width="120">
+          <el-table-column prop="name" label="名称" min-width="120" />
+          <el-table-column label="类型" width="90">
             <template #default="{ row }">{{ ITEM_TYPE_LABELS[row.item_type] || row.item_type }}</template>
           </el-table-column>
-          <el-table-column prop="account_label" label="账号标签" width="160" />
-          <el-table-column label="URL" min-width="150">
+          <el-table-column prop="account_label" label="账号标签" min-width="120" />
+          <el-table-column label="URL" min-width="100">
             <template #default="{ row }"><span class="hint">{{ row.url || '-' }}</span></template>
           </el-table-column>
-          <el-table-column label="备注" width="80">
+          <el-table-column label="备注" width="64">
             <template #default="{ row }">{{ row.has_note ? '有' : '无' }}</template>
           </el-table-column>
-          <el-table-column prop="key_version" label="密钥版本" class-name="numeric-cell" width="90" />
-          <el-table-column label="最近查看" class-name="numeric-cell" width="160">
+          <el-table-column prop="key_version" label="密钥版本" class-name="numeric-cell" width="76" />
+          <el-table-column label="最近查看" class-name="numeric-cell" width="140">
             <template #default="{ row }">{{ formatDateTime(row.last_revealed_at) }}</template>
           </el-table-column>
-          <el-table-column label="操作" width="340">
+          <el-table-column label="操作" width="300">
             <template #default="{ row }">
               <div class="row-actions">
                 <FavoriteButton entity-type="vault_item" :entity-id="row.id" :favorite="row.is_favorite" @changed="(v) => (row.is_favorite = v)" />

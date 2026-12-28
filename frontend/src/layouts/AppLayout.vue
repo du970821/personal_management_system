@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
           <el-dropdown>
             <el-button class="account-button" :aria-label="`账户：${auth.user?.email || '未登录'}`">
               <span class="account-email">{{ auth.user?.email || '账户' }}</span>
-              <span aria-hidden="true" class="account-caret">▾</span>
+              <span class="account-mobile-label">账户</span>
             </el-button>
             <template #dropdown>
               <el-dropdown-menu>
@@ -192,9 +192,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.account-caret {
-  margin-left: 6px;
-  font-size: 11px;
-  color: var(--pms-text-muted);
+.account-mobile-label {
+  display: none;
 }
 </style>

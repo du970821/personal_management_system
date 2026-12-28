@@ -1,0 +1,83 @@
+:root {
+  color-scheme: light;
+
+  /* Surfaces */
+  --pms-bg: #f4f6f9;
+  --pms-surface: #ffffff;
+  --pms-surface-muted: #f8fafc;
+
+  /* Sidebar */
+  --pms-sidebar: #0f172a;
+  --pms-sidebar-text: #cbd5e1;
+  --pms-sidebar-active-bg: rgba(59, 130, 246, 0.18);
+  --pms-sidebar-active-text: #ffffff;
+  --pms-sidebar-border: rgba(148, 163, 184, 0.18);
+
+  /* Text */
+  --pms-text: #0f172a;
+  --pms-text-secondary: #475569;
+  --pms-text-muted: #64748b;
+
+  /* Border */
+  --pms-border: #e2e8f0;
+  --pms-border-strong: #cbd5e1;
+
+  /* Primary */
+  --pms-primary: #2563eb;
+  --pms-primary-hover: #1d4ed8;
+  --pms-primary-soft: #eff6ff;
+
+  /* Status */
+  --pms-success: #15803d;
+  --pms-success-soft: #f0fdf4;
+  --pms-warning: #b45309;
+  --pms-warning-soft: #fffbeb;
+  --pms-danger: #dc2626;
+  --pms-danger-soft: #fef2f2;
+  --pms-info: #475569;
+  --pms-info-soft: #f1f5f9;
+
+  /* Typography */
+  --pms-font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+    'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --pms-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  --pms-font-size: 14px;
+  --pms-font-size-sm: 13px;
+  --pms-font-size-xs: 12px;
+  --pms-title-size: 24px;
+  --pms-title-size-mobile: 20px;
+  --pms-section-size: 16px;
+  --pms-line-height: 1.6;
+
+  /* Spacing */
+  --pms-space-1: 4px;
+  --pms-space-2: 8px;
+  --pms-space-3: 12px;
+  --pms-space-4: 16px;
+  --pms-space-5: 20px;
+  --pms-space-6: 24px;
+  --pms-space-8: 32px;
+  --pms-page-padding: 24px;
+  --pms-page-padding-tablet: 20px;
+  --pms-page-padding-mobile: 16px;
+  --pms-card-padding: 20px;
+  --pms-card-padding-mobile: 16px;
+
+  /* Radius */
+  --pms-radius-control: 8px;
+  --pms-radius-card: 12px;
+  --pms-radius-dialog: 16px;
+  --pms-radius-pill: 999px;
+
+  /* Shadows */
+  --pms-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --pms-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+
+  /* Layout dimensions */
+  --pms-sidebar-width: 232px;
+  --pms-topbar-height: 64px;
+  --pms-content-max: 1360px;
+  --pms-control-height: 36px;
+  --pms-touch-height: 40px;
+  --pms-primary-button-height: 44px;
+}

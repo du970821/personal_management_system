@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import datetime, timezone
+from email.utils import parseaddr
+
+from sqlalchemy import func, select, update
+
+from ..config import ConfigError, get_settings
+from ..db import get_session_factory
+from ..models import Session as SessionModel, User, UserSettings
+from ..schemas import validate_password_policy
+from ..security.passwords import hash_password
+from ..serializers import audit
+from .common import ScriptError
+
+
+def _validate_email(value: str) -> str:
+    value = (value or "").strip().lower()
+    name, addr = parseaddr(value)
+    if not value or name or addr != value or "@" not in value or "." not in value.split("@")[-1]:
+        raise ScriptError("ADMIN_EMAIL 格式不合法")
+    return value
+
+
+def _validate_password(password: str) -> str:
+    try:
+        return validate_password_policy(password)
+    except ValueError as exc:
+        raise ScriptError(f"ADMIN_PASSWORD 不合规：{exc}") from exc
+
+
+def _revoke_sessions(db, user_id) -> int:
+    result = db.execute(
+        update(SessionModel)
+        .where(SessionModel.user_id == user_id, SessionModel.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
+    return int(result.rowcount or 0)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Initialize or update the admin PMS user")
+    parser.add_argument("--reset-totp", action="store_true")
+    parser.add_argument("--reset-password", action="store_true")
+    args = parser.parse_args(argv)
+    if args.reset_totp:
+        print("error: TOTP 已移除，请使用 --reset-password 重置密码", file=sys.stderr)
+        return 2
+    try:
+        settings = get_settings()
+        email = _validate_email(settings.admin_email)
+        session_factory = get_session_factory()
+        with session_factory() as db:
+            user = db.scalars(select(User).where(func.lower(User.email) == email)).first()
+            if user is None:
+                password = _validate_password(settings.admin_password)
+                user = User(email=email, password_hash=hash_password(password))
+                db.add(user)
+                db.flush()
+                if db.get(UserSettings, user.id) is None:
+                    db.add(
+                        UserSettings(
+                            user_id=user.id,
+                            timezone="Asia/Shanghai",
+                            notification_email=email,
+                            email_enabled=False,
+                            feishu_enabled=False,
+                            webhook_enabled=False,
+                            default_remind_days=[7, 1, 0],
+                        )
+                    )
+                audit(db, "init_user", user_id=user.id, metadata={"email_domain": email.split("@")[-1]})
+                db.commit()
+                print(f"user created: {email}")
+                return 0
+
+            changed = False
+            if args.reset_password:
+                password = _validate_password(settings.admin_password)
+                user.password_hash = hash_password(password)
+                user.updated_at = datetime.now(timezone.utc)
+                revoked = _revoke_sessions(db, user.id)
+                audit(db, "reset_password", user_id=user.id, metadata={"revoked_sessions": revoked})
+                changed = True
+                print(f"password reset for user; revoked sessions: {revoked}")
+            if not changed:
+                print(f"user already exists: {user.email}; no changes made")
+            else:
+                db.commit()
+            return 0
+    except (ScriptError, ConfigError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:
+        print(f"error: {type(exc).__name__}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
